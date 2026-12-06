@@ -2,16 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## graphify
-
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
-
-Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
-
 ## What this is
 
 STEP: self-supervised pretraining of a graph transformer on protein structures (AlphaFold DB via foldcomp),
@@ -42,6 +32,9 @@ python scripts/aggregate_results.py --out results.csv
 # Smoke tests (CPU, ~10 s): imports, forward/predict/training steps for the rw / seq / invariant configs,
 # rotation invariance, masking transforms, MLflow logging, and a seeded loss snapshot
 python -m pytest
+
+# Fetch and verify downstream raw files (no names: all; --check: verify only, standard library only)
+python scripts/download_downstream.py fluorescence stability homology deeploc
 
 # Lint / format (pre-commit: ruff + ruff-format at line-length 119, plus interrogate)
 pre-commit install
@@ -109,15 +102,18 @@ plus `huggingface`, `ankh`, `prostt5` baselines) and *also* controls whether gra
 other sources are sequence models and get `transform = pre_transform = None`.
 
 - Downstream datasets (`FluorescenceDataset`, `StabilityDataset`, `HomologyDataset`, `DTIDataset`) are
-  `InMemoryDataset`s read from raw files placed by hand in `data/<task>/raw/` (nothing is downloaded; a missing
-  file raises an error naming the files and the one-time fetch of the original W&B artifact
-  `rindti/<task>/<task>_dataset`), one processed `.pt` per split. Fluorescence is special: it has a single GFP structure and derives per-mutant graphs via
+  `InMemoryDataset`s read from raw files in `data/<task>/raw/`. They never download implicitly: a missing file raises an
+  error naming the command. `scripts/download_downstream.py [task ...]` fetches them and pins every file by SHA-256
+  (`--check` only verifies): TAPE's JSONs from its public S3 bucket, the structures from release assets of the
+  private repo `ilsenatorov/step-data`, which need `gh` and collaborator access. DTI has no source: the W&B collection
+  `rindti/dti/dti_dataset` holds no versions. Each has one processed `.pt` per split. Fluorescence is special: it has a single GFP structure and derives per-mutant graphs via
   `compute_edits`/`apply_edits` in `step/data/utils.py`. Homology has three test splits
   (fold/superfamily/family), which is why `HomologyModel.test_step` dispatches on `dataloader_idx`.
 - `DeepLocDataset` (10-class subcellular localization, `ClassificationModel(num_classes=10)`) is the exception to
   the W&B route: `scripts/build_deeploc.py` builds its raw files (PEER's train/valid/test split of DeepLoc 1.0,
   accessions recovered by sequence matching, AlphaFold structures from the `afdb_swissprot_v4` foldcomp DB stored as
-  foldcomp bytes in `deeploc_structures.h5`). Proteins without an AlphaFold structure are left out.
+  foldcomp bytes in `deeploc_structures.h5`). Proteins without an AlphaFold structure are left out. Its downloads are
+  pinned in the build script, its outputs in `download_downstream.py`, which runs the build for `deeploc`.
 - Heads use `LazySimpleMLP` (LazyLinear) so embedding dimension does not need to be known in advance.
 - `--random_init` (no-pretraining control) builds the checkpoint's architecture with weights seeded by
   `--random_init_seed` (not the head seed), then sets its BatchNorm running stats from `--bn_calib_batches` train
@@ -145,6 +141,8 @@ other sources are sequence models and get `transform = pre_transform = None`.
   the clean structure into the denoising target (kept only as the `--clean_graph` ablation).
 - `--batch_sampling` needs `use_distributed_sampler=False` (set in `train.py`): `DynamicBatchSampler` shards across DDP
   ranks itself, from `FoldCompDataset.lengths()`.
+- `foldcomp.setup` ignores HTTP status: when rate-limited it writes Cloudflare's error page into the database and skips
+  files, without an error. `build_deeploc.py` avoids it; `FoldCompDataset.download` (pretraining) still uses it.
 - `data/` holds real processed datasets and is gitignored — do not delete it casually.
 - Precision is `bf16-mixed` only when CUDA is available: CPUs without native bf16 run it ~8× slower than fp32.
 - `scripts/benchmark.py` runs the pretraining ablation matrix (`CONFIGS`) and the frozen-embedding probes

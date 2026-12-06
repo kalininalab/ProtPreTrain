@@ -30,19 +30,20 @@ git clone -b hpc git@github.com:kalininalab/ProtPreTrain.git /tmp/step-bootstrap
 bash /tmp/step-bootstrap/hpc/setup_cluster.sh
 ```
 
-Downstream datasets are not downloaded by the code. Copy their raw files to `data/<task>/raw/`, e.g. from a machine
-logged in to W&B:
+Downstream datasets are fetched by `scripts/download_downstream.py`, which pins every file by SHA-256. Their structure
+files are in the private GitHub repo `ilsenatorov/step-data`, so fetch them on a machine with `gh` and access to it, copy
+them over, and verify on the submit node (the script is standard library only):
 
 ```bash
-uvx wandb artifact get rindti/homology/homology_dataset:latest --root /tmp/homology
-tar -xzf /tmp/homology/dataset.tar.gz -C /tmp/homology && rm /tmp/homology/dataset.tar.gz
-rsync -a /tmp/homology/ conduit:/home/s8ilsena/step/data/homology/raw/
+python scripts/download_downstream.py homology
+rsync -a data/homology/raw/ conduit:/home/s8ilsena/step/data/homology/raw/
+ssh conduit 'cd /home/s8ilsena/step/ProtPreTrain && python3 scripts/download_downstream.py --check homology'
 ```
 
 DeepLoc (`--dataset deeploc`, 10-class subcellular localization) is the exception: it is built by a CPU job,
 `condor_submit -a 'runfile=hpc/runs/build_deeploc.txt' hpc/cpu.sub`. It downloads DeepLoc 1.0, the PEER split and
 the ~3 GB `afdb_swissprot_v4` foldcomp database into `data/`, and writes `data/deeploc/raw/` (~120 MB; ~1 min and
-~1.2 GB RAM once the database is there).
+~1.2 GB RAM once the database is there). Check its outputs with `--check deeploc` afterwards.
 
 ## Jobs
 

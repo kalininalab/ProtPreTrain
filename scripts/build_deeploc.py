@@ -21,13 +21,13 @@ from DeepLoc's (UniProt sequence updates since 2016); graphs and ``seq`` always 
 
 Records are shuffled within each split (fixed seed): PEER sorts them by label, so an unshuffled val/test loader would
 see single-class batches. Idempotent: downloads already present are reused, and the outputs are rewritten whole (and
-identically) on every run.
+identically) on every run. All downloads are pinned here, the outputs in scripts/download_downstream.py.
 """
 
 import argparse
 import collections
+import hashlib
 import json
-import os
 import pickle
 import random
 import struct
@@ -35,7 +35,6 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-import foldcomp
 import h5py
 import numpy as np
 
@@ -43,9 +42,18 @@ from step.data.datasets import DeepLocDataset
 from step.data.utils import foldcomp_ca
 
 DEEPLOC_URL = "https://services.healthtech.dtu.dk/services/DeepLoc-1.0/deeploc_data.fasta"
+DEEPLOC_SHA256 = "ea5b052662dd580d56fab3bf7ebb43bbc215feb96308d45b66a96675874c1f2b"
 PEER_URL = (
     "https://miladeepgraphlearningproteindata.s3.us-east-2.amazonaws.com/peerdata/subcellular_localization.tar.gz"
 )
+PEER_SHA256 = "8c3cf116b7e82779a7cd6b280cf50d8d69d826ef88667ed3a29fda5751184a66"
+FOLDCOMP_URL = "https://opendata.mmseqs.org/foldcomp/afdb_swissprot_v4"
+FOLDCOMP_SHA256 = {
+    "": "2b821616c5e4b33c12b31039916a199fbea756beeedce12d8e2fc1355b628814",
+    ".index": "17eb278b2dc00975fce609c4e7fe9d833d0f4db4ced4dc377d35aacc17ba4a99",
+    ".lookup": "d7659e96f76cb6cb28c27761156edad0c3586fc664da9abee5fbf67e62724193",
+    ".dbtype": "42f4aeb81c1ef81f771f3de8abca9dcf66901c575530e7672e4b1146474ae650",
+}
 USER_AGENT = "STEP-build_deeploc/1.0 (https://github.com/kalininalab/ProtPreTrain)"
 
 # PEER's label order. DeepLoc's "Cytoplasm-Nucleus" proteins are labelled Cytoplasm (checked while matching)
@@ -53,18 +61,25 @@ LOCATIONS = DeepLocDataset.LOCATIONS
 SPLITS = ["train", "valid", "test"]
 
 
-def download(url: str, path: Path) -> Path:
-    """Download url to path unless it already exists; written to a .part file first, so a crash leaves no stub."""
-    if path.exists():
-        return path
-    print(f"Downloading {url}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as f:
-        while chunk := resp.read(1 << 20):
-            f.write(chunk)
-    tmp.rename(path)
+def download(url: str, path: Path, sha256: str) -> Path:
+    """Download url to path unless it already exists, via a .part file; either way it must have the pinned hash."""
+    fresh = not path.exists()
+    target = path.with_name(path.name + ".part") if fresh else path
+    if fresh:
+        print(f"Downloading {url}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(target, "wb") as f:
+            while chunk := resp.read(1 << 20):
+                f.write(chunk)
+    with open(target, "rb") as f:
+        actual = hashlib.file_digest(f, "sha256").hexdigest()
+    if actual != sha256:
+        if fresh:
+            target.unlink()
+        raise RuntimeError(f"{url}: sha256 {actual} is not the pinned {sha256}")
+    if fresh:
+        target.rename(path)
     return path
 
 
@@ -165,17 +180,15 @@ def match_splits(peer: dict, deeploc: list) -> dict:
 
 
 def ensure_foldcomp_db(db: Path) -> None:
-    """Download a foldcomp database with foldcomp.setup (resumes partial downloads) unless it is complete."""
-    if all(Path(f"{db}{ext}").exists() for ext in ["", ".index", ".dbtype", ".lookup"]):
-        return
-    print(f"Downloading foldcomp database {db.name} into {db.parent} (~3 GB for afdb_swissprot_v4)")
-    db.parent.mkdir(parents=True, exist_ok=True)
-    cwd = os.getcwd()
-    os.chdir(db.parent)
-    try:
-        foldcomp.setup(db.name)
-    finally:
-        os.chdir(cwd)
+    """Fetch the foldcomp database files, or verify the ones there, one at a time.
+
+    Not foldcomp.setup: it ignores the HTTP status, so when the server rate-limits its 16 parallel range requests
+    (Cloudflare error 1015) the error page is written into the database, and files that fail its HEAD request are
+    skipped, all without an error.
+    """
+    # ponytail: single stream without resume, so a dropped connection restarts the 3 GB; add Range if that proves flaky
+    for ext, sha256 in FOLDCOMP_SHA256.items():
+        download(FOLDCOMP_URL + ext, Path(f"{db}{ext}"), sha256)
 
 
 def fetch_structures(db: Path, accessions: list) -> dict:
@@ -218,8 +231,8 @@ def main():
     raw = root / "raw"
     raw.mkdir(parents=True, exist_ok=True)
 
-    deeploc = read_deeploc(download(DEEPLOC_URL, downloads / "deeploc_data.fasta"))
-    peer = read_peer(download(PEER_URL, downloads / "subcellular_localization.tar.gz"))
+    deeploc = read_deeploc(download(DEEPLOC_URL, downloads / "deeploc_data.fasta", DEEPLOC_SHA256))
+    peer = read_peer(download(PEER_URL, downloads / "subcellular_localization.tar.gz", PEER_SHA256))
     splits = match_splits(peer, deeploc)
     print(
         f"DeepLoc 1.0: {len(deeploc)} proteins; PEER split: " + ", ".join(f"{s} {len(v)}" for s, v in splits.items())

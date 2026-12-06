@@ -362,13 +362,13 @@ def test_mlflow_logging(tmp_path, monkeypatch):
 
 
 def test_downstream_dataset_missing_raw_files(tmp_path, monkeypatch):
-    """Downstream datasets are never downloaded; a missing raw file gives an actionable error."""
+    """Downstream datasets never download implicitly; a missing raw file names the command that fetches it."""
     from step.data.datasets import FluorescenceDataset
 
     monkeypatch.setattr(FluorescenceDataset, "root", str(tmp_path / "fluorescence"))
     with pytest.raises(FileNotFoundError, match="fluorescence_train.json") as err:
         FluorescenceDataset("train")
-    assert "uvx wandb artifact get rindti/fluorescence/fluorescence_dataset:latest" in str(err.value)
+    assert "python scripts/download_downstream.py fluorescence" in str(err.value)
 
 
 M_JANNASCHII = Path(__file__).parents[1] / "data" / "m_jannaschii" / "raw" / "m_jannaschii"
@@ -888,3 +888,205 @@ def test_dynamics_layer_probes(tmp_path):
     fold = layers[layers["metric"] == "fold acc"].set_index(["step", "layer"])["value"]
     assert fold[(1000, 2)] == pytest.approx(0.3) and fold[(500, 0)] == pytest.approx(0.05)
     assert (out / "dynamics_layers.png").exists() and (out / "dynamics_layers.md").exists()
+
+
+def _load_script(name: str):
+    """Import a file from scripts/ as a module."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1] / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tar_source(tmp_path, members: dict, wanted: list) -> dict:
+    """A download_downstream source: a local tar.gz with `members`, pinning the `wanted` files by hand-made hashes."""
+    import hashlib
+    import io
+    import tarfile
+
+    archive = tmp_path / "upstream.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for name, content in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+    return {
+        "url": archive.as_uri(),
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "files": {name: hashlib.sha256(members[f"sub/{name}"]).hexdigest() for name in wanted},
+    }
+
+
+def test_download_extracts_only_pinned_files(tmp_path):
+    """A pinned archive lands flat in raw/, and anything else in it, like a path-traversal member, is not extracted."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels", "../../evil": b"x"}, ["a.json"])
+    dl.prepare("task", [source], tmp_path / "data")
+    assert (tmp_path / "data/task/raw/a.json").read_bytes() == b"labels"
+    assert sorted(p.name for p in (tmp_path / "data/task/raw").iterdir()) == ["a.json"]
+    assert not list(tmp_path.rglob("evil"))
+
+
+def test_download_rejects_changed_upstream_archive(tmp_path):
+    """An upstream archive with other bytes than pinned fails loudly and leaves nothing behind."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels"}, ["a.json"])
+    source["sha256"] = "0" * 64
+    with pytest.raises(RuntimeError, match="sha256"):
+        dl.prepare("task", [source], tmp_path / "data")
+    assert not list((tmp_path / "data").rglob("a.json"))
+    assert not list((tmp_path / "data").rglob("upstream.tar.gz*"))
+
+
+def test_download_refuses_to_overwrite_changed_raw_file(tmp_path):
+    """A raw file with other bytes than pinned is an error, not something to silently replace or keep using."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels"}, ["a.json"])
+    raw = tmp_path / "data/task/raw"
+    raw.mkdir(parents=True)
+    (raw / "a.json").write_bytes(b"edited by hand")
+    with pytest.raises(RuntimeError, match="a.json"):
+        dl.prepare("task", [source], tmp_path / "data")
+    assert (raw / "a.json").read_bytes() == b"edited by hand"
+
+
+def test_download_check_never_fetches(tmp_path):
+    """--check reports missing files as a failure, without downloading; complete raw files pass."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels"}, ["a.json"])
+    assert dl.prepare("task", [source], tmp_path / "data", check=True) is False
+    assert not (tmp_path / "data/task/raw/a.json").exists()
+    dl.prepare("task", [source], tmp_path / "data")
+    (tmp_path / "upstream.tar.gz").unlink()  # a second run needs nothing from upstream
+    assert dl.prepare("task", [source], tmp_path / "data", check=True) is True
+    assert dl.prepare("task", [source], tmp_path / "data") is True
+
+
+def _fake_gh(tmp_path, monkeypatch, body: str) -> None:
+    """Put a `gh` running this shell body first on PATH."""
+    import stat
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gh"
+    fake.write_text(f"#!/bin/sh\n{body}\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+
+def test_download_fetches_the_pinned_release_asset(tmp_path, monkeypatch):
+    """Private sources ask gh for the one asset of the pinned release, and take what lands in --dir."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels"}, ["a.json"])
+    source["release"] = "asset.tar.gz"
+    del source["url"]
+    # Same layout as the real command: `gh release download TAG --repo R --pattern NAME --dir DIR` writes DIR/NAME
+    _fake_gh(tmp_path, monkeypatch, f'echo "$@" > {tmp_path}/args\ncp {tmp_path}/upstream.tar.gz "$9/$7"')
+
+    dl.prepare("task", [source], tmp_path / "data")
+    args = (tmp_path / "args").read_text().split()
+    assert args[:7] == ["release", "download", dl.DATA_TAG, "--repo", dl.DATA_REPO, "--pattern", "asset.tar.gz"]
+    assert (tmp_path / "data/task/raw/a.json").read_bytes() == b"labels"
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_download_release_failure_says_how_to_get_access(tmp_path, monkeypatch, installed):
+    """No access to the private repo, or no gh at all, ends in an error naming the repo, and leaves no file behind."""
+    dl = _load_script("download_downstream")
+    source = _tar_source(tmp_path, {"sub/a.json": b"labels"}, ["a.json"])
+    source["release"] = "asset.tar.gz"
+    del source["url"]
+    if installed:
+        _fake_gh(tmp_path, monkeypatch, "exit 1")
+    else:
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(RuntimeError, match=dl.DATA_REPO):
+        dl.prepare("task", [source], tmp_path / "data")
+    assert not list((tmp_path / "data").rglob("*.tar.gz*"))
+
+
+def test_download_manifest_covers_every_raw_file():
+    """Each pinned dataset pins exactly the raw files its Dataset class requires, with well-formed hashes."""
+    from step.data import datasets as ds
+
+    dl = _load_script("download_downstream")
+    classes = {
+        "fluorescence": ds.FluorescenceDataset,
+        "stability": ds.StabilityDataset,
+        "homology": ds.HomologyDataset,
+        "deeploc": ds.DeepLocDataset,
+    }
+    assert set(dl.DATASETS) == set(classes)
+    for name, cls in classes.items():
+        pinned = [f for source in dl.DATASETS[name] for f in source["files"]]
+        assert sorted(pinned) == sorted(cls.raw_file_names.fget(None)), name
+        hashes = [h for source in dl.DATASETS[name] for h in source["files"].values()]
+        assert all(len(h) == 64 and set(h) <= set("0123456789abcdef") for h in hashes), name
+
+
+def test_download_script_is_stdlib_only(tmp_path):
+    """The script has to run on the conduit submit node, which has no project environment: -S hides site-packages."""
+    import subprocess
+    import sys
+
+    script = Path(__file__).parents[1] / "scripts" / "download_downstream.py"
+    result = subprocess.run(
+        [sys.executable, "-S", str(script), "--check", "fluorescence"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr  # nothing is there yet: a clean failure, not an ImportError
+    assert "ImportError" not in result.stderr and "ModuleNotFoundError" not in result.stderr
+    assert "fluorescence_train.json" in result.stdout
+
+
+def test_dti_missing_raw_files_says_there_is_no_source(tmp_path, monkeypatch):
+    """The W&B DTI artifact has no versions, so DTI's error must not send anyone there."""
+    from step.data.datasets import DTIDataset
+
+    monkeypatch.setattr(DTIDataset, "root", str(tmp_path / "dti"))
+    with pytest.raises(FileNotFoundError, match="dti_train.json") as err:
+        DTIDataset("train")
+    assert "no pinned source" in str(err.value)
+    assert "artifact get" not in str(err.value)
+
+
+def test_deeploc_download_rejects_changed_input(tmp_path):
+    """build_deeploc's inputs are hash-checked, on a fresh download and when reusing one already on disk."""
+    build = _load_script("build_deeploc")
+    upstream = tmp_path / "upstream.fasta"
+    upstream.write_bytes(b">P1 Nucleus-U\nMKV\n")
+    other = "0" * 64
+    path = tmp_path / "dl" / "deeploc.fasta"
+    with pytest.raises(RuntimeError, match="sha256"):
+        build.download(upstream.as_uri(), path, other)
+    assert not path.exists()
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match="sha256"):
+        build.download(upstream.as_uri(), path, other)
+
+
+def test_deeploc_foldcomp_db_rejects_error_page(tmp_path, monkeypatch):
+    """An HTML error page served for a database file (seen: Cloudflare rate limiting) fails the build, not the science."""
+    import hashlib
+
+    build = _load_script("build_deeploc")
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "db").write_bytes(b"structures")
+    (upstream / "db.index").write_bytes(b"<html>Error 1015: You are being rate limited</html>")
+    monkeypatch.setattr(build, "FOLDCOMP_URL", (upstream / "db").as_uri())
+    monkeypatch.setattr(
+        build,
+        "FOLDCOMP_SHA256",
+        {"": hashlib.sha256(b"structures").hexdigest(), ".index": hashlib.sha256(b"0\t0\t10\n").hexdigest()},
+    )
+    db = tmp_path / "raw" / "db"
+    with pytest.raises(RuntimeError, match="sha256"):
+        build.ensure_foldcomp_db(db)
+    assert not Path(f"{db}.index").exists()
+
+    (upstream / "db.index").write_bytes(b"0\t0\t10\n")
+    build.ensure_foldcomp_db(db)
+    assert db.read_bytes() == b"structures" and Path(f"{db}.index").read_bytes() == b"0\t0\t10\n"

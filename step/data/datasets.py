@@ -164,14 +164,11 @@ class DownstreamDataset(InMemoryDataset):
         self.data, self.slices = torch.load(self.processed_paths[self.splits[split]], weights_only=False)
 
     def download(self):
-        """Downstream datasets are not downloaded automatically: their raw files must already be in raw_dir."""
-        task = Path(self.root).name
+        """Downstream datasets are not downloaded implicitly: their raw files are fetched and verified by a script."""
         missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
         raise FileNotFoundError(
             f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            f"Place them there by hand. The original copy is the W&B artifact rindti/{task}/{task}_dataset, e.g.:\n"
-            f"  uvx wandb artifact get rindti/{task}/{task}_dataset:latest --root {self.raw_dir}\n"
-            f"  tar -xzf {self.raw_dir}/dataset.tar.gz -C {self.raw_dir}"
+            f"Fetch them with `python scripts/download_downstream.py {Path(self.root).name}`."
         )
 
     @property
@@ -356,7 +353,7 @@ class DeepLocDataset(DownstreamDataset):
         return ["deeploc_train.json", "deeploc_valid.json", "deeploc_test.json", "deeploc_structures.h5"]
 
     def download(self):
-        """Raw files are built by a script, not fetched from W&B like the other downstream datasets."""
+        """Raw files are built by a script, from public sources."""
         missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
         raise FileNotFoundError(
             f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
@@ -397,6 +394,15 @@ class DTIDataset(DownstreamDataset):
             "dti_db.lookup",
             "dti_db.dbtype",
         ]
+
+    def download(self):
+        """Unlike the other downstream datasets, DTI has nowhere to come from."""
+        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
+        raise FileNotFoundError(
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
+            "DTI has no pinned source: the W&B collection rindti/dti/dti_dataset holds no versions, so these files "
+            "have to come from an existing copy."
+        )
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
         data_list = []

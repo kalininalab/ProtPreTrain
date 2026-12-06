@@ -3,6 +3,25 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [hpc] — 2026-11-06 — reproducible downstream data
+
+### Added
+
+- `scripts/download_downstream.py`: fetches fluorescence, stability, homology and DeepLoc raw files, pinned by SHA-256.
+  TAPE's JSONs come from its public bucket; the structures come from release assets of the private repo
+  `ilsenatorov/step-data` (byte-identical to the W&B artifacts `:v0`), which need `gh` and collaborator access.
+  A raw file with other bytes than pinned is an error. `--check` verifies only and runs on the submit node.
+
+### Changed
+
+- `build_deeploc.py` pins all its downloads, and fetches the foldcomp database itself instead of with `foldcomp.setup`.
+- A missing raw file's error names the new script instead of `wandb artifact get ...:latest`.
+
+### Fixed
+
+- `DTIDataset`'s error sent people to the W&B artifact `rindti/dti/dti_dataset`, which holds no versions.
+- `build_deeploc.py` could end up with an error page in its foldcomp database when the server rate-limited the download.
+
 ## [hpc] — 2026-10-22 — full pretraining run, probed while it trains
 
 ### Added
