@@ -26,6 +26,16 @@ from .samplers import DynamicBatchSampler
 from .transforms import SequenceOnly, StructureOnly, graph_transforms
 
 
+def hf_embed(pipe, seq: str) -> torch.Tensor:
+    """Mean-pooled residue embedding of ``seq`` from a feature-extraction pipeline.
+
+    Cuts at 1024 tokens (ESM-2 has 1026 positions; ``truncation`` alone is a no-op when the tokenizer has no max
+    length) and drops the BOS/EOS tokens from the mean, so only residues contribute.
+    """
+    out = pipe(seq, tokenize_kwargs={"truncation": True, "max_length": 1024})
+    return torch.tensor(out).squeeze(0)[1:-1].mean(dim=0)
+
+
 class FoldCompDataModule(LightningDataModule):
     """Base data module, contains all the datasets for train, val and test."""
 
@@ -452,8 +462,7 @@ class DownstreamDataModule(LightningDataModule):
             ds = getattr(self, split)
             data_list = []
             for i in tqdm(ds):
-                # truncation: ESM-2 has 1026 positions; longer chains would crash the pipeline
-                i.x = torch.tensor(pipe(i.seq, tokenize_kwargs={"truncation": True})).squeeze(0).mean(dim=0)
+                i.x = hf_embed(pipe, i.seq)
                 data_list.append(i)
             self._assign_data(split, data_list)
 
