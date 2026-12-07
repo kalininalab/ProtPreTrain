@@ -1093,21 +1093,6 @@ def test_deeploc_foldcomp_db_rejects_error_page(tmp_path, monkeypatch):
     assert db.read_bytes() == b"structures" and Path(f"{db}.index").read_bytes() == b"0\t0\t10\n"
 
 
-def test_chain_ablation_keeps_only_peptide_bonds():
-    """--ablation chain links residue i to i+1 only; --ablation sequence also links i to i+2 (10 A radius)."""
-    from step.data.datamodules import DownstreamDataModule
-
-    def separations(ablation):
-        dm = DownstreamDataModule("unused.ckpt", "checkpoint", ablation=ablation)
-        transform, pre_transform = dm._optional_add_transform({"radius": 10, "pe": "seq"})
-        data = Data(x=torch.zeros(6, dtype=torch.long), pos=torch.randn(6, 3))
-        src, dst = transform(pre_transform(data)).edge_index
-        return sorted((dst - src).tolist()), dm.kwargs.get("processed_name")
-
-    assert separations("chain") == ([-1] * 5 + [1] * 5, "processed_sequence")
-    assert sorted(set(separations("sequence")[0])) == [-2, -1, 1, 2]
-
-
 def test_per_class_recall_reaches_the_test_results():
     """per_class=True adds one scalar recall per class to trainer.test, each the fraction of that class found."""
     import lightning.pytorch as pl
@@ -1160,17 +1145,17 @@ def test_ablation_cells_differ_only_in_what_they_name(monkeypatch):
         with torch.no_grad():
             return model.predict_step(Batch.from_data_list([data]), 0).aggr_x
 
-    cells = ["none", "nodist", "chain", "structure", "topology", "masked_chain"]
+    cells = ["none", "nodist", "sequence", "structure", "topology", "masked_sequence"]
     out = {name: embed(name) for name in cells}
     for i, a in enumerate(cells):
         for b in cells[i + 1 :]:
             assert not torch.allclose(out[a], out[b], atol=1e-4), (a, b)
     other = (x + 1) % 20
-    for name in ["structure", "topology", "masked_chain"]:  # sequence hidden
+    for name in ["structure", "topology", "masked_sequence"]:  # sequence hidden
         assert torch.allclose(embed(name, x=other), out[name]), name
     assert not torch.allclose(embed("nodist", x=other), out["nodist"], atol=1e-4)
-    # coordinates hidden: any other structure gives the same chain embedding
-    for name in ["chain", "masked_chain"]:
+    # coordinates hidden: any other structure gives the same embedding
+    for name in ["sequence", "masked_sequence"]:
         assert torch.allclose(embed(name, pos=pos.flip(0) * 3), out[name]), name
     # lengths hidden: shrinking the structure inside the radius keeps the edges, so only true lengths notice
     tight = pos * 0.01

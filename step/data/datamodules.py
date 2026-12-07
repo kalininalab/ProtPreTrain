@@ -127,15 +127,14 @@ class FoldCompDataModule(LightningDataModule):
 
 
 # --ablation name -> what is taken away: (coordinates replaced by a straight line, residue types masked,
-# peptide-bond edges only, edge lengths replaced by a constant). Only "sequence" keeps the line's radius edges.
+# edge lengths replaced by a constant). On the line the radius graph links each residue to i±1 and i±2.
 ABLATIONS = {
-    "none": (False, False, False, False),
-    "sequence": (True, False, False, False),
-    "structure": (False, True, False, False),
-    "chain": (True, False, True, False),
-    "nodist": (False, False, False, True),  # sequence + contacts, no distances
-    "topology": (False, True, False, True),  # contacts only
-    "masked_chain": (True, True, True, False),  # neither: chain length and residue index remain
+    "none": (False, False, False),
+    "sequence": (True, False, False),
+    "structure": (False, True, False),
+    "nodist": (False, False, True),  # sequence + contacts, no distances
+    "topology": (False, True, True),  # contacts only
+    "masked_sequence": (True, True, False),  # neither: chain length and residue index remain
 }
 
 
@@ -197,7 +196,7 @@ class DownstreamDataModule(LightningDataModule):
         self._transforms = None
         # (mean, std) of the train split's embeddings, fixed at the first setup and applied to every split
         self.embed_stats = None
-        self.line, self.mask_types, self.chain, self.constant_lengths = ABLATIONS[ablation]
+        self.line, self.mask_types, self.constant_lengths = ABLATIONS[ablation]
         if self.line and feature_extract_model_source == "checkpoint":
             # Both change the pre_transform (straight-line positions), so they need their own processed files
             self.kwargs["processed_name"] = "processed_sequence"
@@ -218,7 +217,6 @@ class DownstreamDataModule(LightningDataModule):
                 hparams.get("radius", self.radius),
                 hparams.get("pe", "rw"),
                 hparams.get("walk_length", self.walk_length),
-                chain=self.chain,
             )
             transform = T.Compose(transform)
         else:

@@ -38,7 +38,7 @@ parser.add_argument(
     "--ablation",
     type=str,
     default="none",
-    choices=["none", "sequence", "structure", "chain", "nodist", "topology", "masked_chain"],
+    choices=["none", "sequence", "structure", "nodist", "topology", "masked_sequence"],
 )
 parser.add_argument(
     "--ablation_maskfrac",
