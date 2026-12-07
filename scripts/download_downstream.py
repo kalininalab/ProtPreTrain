@@ -14,6 +14,7 @@ Sources:
   the original W&B artifacts rindti/<task>/<task>_dataset:v0. AlphaFold DB no longer serves the v4 GFP model, and its
   current v6 has other coordinates, so it cannot stand in.
 - DeepLoc: built by scripts/build_deeploc.py, which pins its downloads and needs the project environment.
+- Enzyme Class: built by scripts/build_enzymeclass.py from ProteinShake's Zenodo file (needs uv, for fastavro).
 
 DTI has no source: rindti/dti/dti_dataset holds no versions, and nothing else in the repo's history records its files.
 """
@@ -110,6 +111,17 @@ DATASETS = {
             },
         },
     ],
+    "enzymeclass": [
+        {
+            "build": "build_enzymeclass.py",
+            "with": "fastavro",
+            "files": {
+                "enzymeclass_train.json": "9d1523272ddb2c4f357b3eff73d2e5e6286a23b0a691036251f9b574224e9aad",
+                "enzymeclass_valid.json": "b2471ed2d7288df90cf7ba8e073d83052301bd4ae0c35887f511435559d46c03",
+                "enzymeclass_test.json": "1f15c7ca2f764fc573995f75f3c612f524f6b3482e619f6c28b5910af2eb7614",
+            },
+        },
+    ],
 }
 
 
@@ -198,7 +210,11 @@ def prepare(name: str, sources: list, root: Path, check: bool = False) -> bool:
             complete = False
         elif missing and "build" in source:
             script = Path(__file__).with_name(source["build"])
-            subprocess.run([sys.executable, str(script), "--root", str(root / name)], check=True)
+            # a build needing a package outside the project environment runs in a throwaway uv environment
+            python = [sys.executable]
+            if "with" in source:
+                python = ["uv", "run", "--no-project", "--with", source["with"], "python"]
+            subprocess.run([*python, str(script), "--root", str(root / name)], check=True)
             still_missing = missing_files(raw, source["files"])
             if still_missing:
                 raise RuntimeError(f"{script.name} did not write {', '.join(still_missing)}")

@@ -377,6 +377,34 @@ class DeepLocDataset(DownstreamDataset):
         return data_list
 
 
+class EnzymeClassDataset(DownstreamDataset):
+    """Top-level enzyme class (EC 1-7) of experimental PDB chains: ProteinShake's EnzymeCommissionDataset.
+
+    ``scripts/build_enzymeclass.py`` makes the raw files, one json of records (``id``, ``label``, ``sequence``, CA
+    coordinates ``pos``) per split of ``structure_split_0.7``: 11,488 / 1,496 / 1,560 chains. ProteinShake's metric is
+    accuracy. Graphs carry ``pos``, ``x``, ``y``, ``seq`` and ``id``.
+    """
+
+    root = "data/enzymeclass"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return ["enzymeclass_train.json", "enzymeclass_valid.json", "enzymeclass_test.json"]
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        return [
+            Data(
+                x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                pos=torch.tensor(row.pos, dtype=torch.float32),
+                y=torch.tensor(row.label, dtype=torch.long),
+                seq=row.sequence,
+                id=str(row.id),
+            )
+            for row in tqdm(df.itertuples(), total=len(df))
+        ]
+
+
 class DTIDataset(DownstreamDataset):
     """LP-PDBBind, molecules as ECFP."""
 

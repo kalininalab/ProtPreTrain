@@ -1017,6 +1017,7 @@ def test_download_manifest_covers_every_raw_file():
         "stability": ds.StabilityDataset,
         "homology": ds.HomologyDataset,
         "deeploc": ds.DeepLocDataset,
+        "enzymeclass": ds.EnzymeClassDataset,
     }
     assert set(dl.DATASETS) == set(classes)
     for name, cls in classes.items():

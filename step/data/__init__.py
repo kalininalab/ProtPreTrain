@@ -1,6 +1,7 @@
 from .datamodules import (
     DeepLocDataModule,
     DTIDataModule,
+    EnzymeClassDataModule,
     FluorescenceDataModule,
     FoldCompDataModule,
     HomologyDataModule,
@@ -9,6 +10,7 @@ from .datamodules import (
 from .datasets import (
     DeepLocDataset,
     DTIDataset,
+    EnzymeClassDataset,
     FluorescenceDataset,
     FoldCompDataset,
     HomologyDataset,

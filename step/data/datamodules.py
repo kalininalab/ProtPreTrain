@@ -17,6 +17,7 @@ from ..models import DenoiseModel
 from .datasets import (
     DeepLocDataset,
     DTIDataset,
+    EnzymeClassDataset,
     FluorescenceDataset,
     FoldCompDataset,
     HomologyDataset,
@@ -537,6 +538,12 @@ class DeepLocDataModule(DownstreamDataModule):
     """Predict subcellular localization (10 classes)."""
 
     dataset_class = DeepLocDataset
+
+
+class EnzymeClassDataModule(DownstreamDataModule):
+    """Predict the top-level enzyme class (7 classes)."""
+
+    dataset_class = EnzymeClassDataset
 
 
 class DTIDataModule(DownstreamDataModule):

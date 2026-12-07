@@ -114,6 +114,9 @@ other sources are sequence models and get `transform = pre_transform = None`.
   accessions recovered by sequence matching, AlphaFold structures from the `afdb_swissprot_v4` foldcomp DB stored as
   foldcomp bytes in `deeploc_structures.h5`). Proteins without an AlphaFold structure are left out. Its downloads are
   pinned in the build script, its outputs in `download_downstream.py`, which runs the build for `deeploc`.
+- `EnzymeClassDataset` (7 top-level EC classes, ProteinShake, experimental PDB chains, `structure_split_0.7`) is built
+  by `scripts/build_enzymeclass.py`, which needs `fastavro` in a throwaway env (`uv run --with`); its test split is
+  very imbalanced (EC 3 is 55%, EC 5-7 have 12/4/3 chains), so read MCC next to accuracy.
 - Heads use `LazySimpleMLP` (LazyLinear) so embedding dimension does not need to be known in advance.
 - `--random_init` (no-pretraining control) builds the checkpoint's architecture with weights seeded by
   `--random_init_seed` (not the head seed), then sets its BatchNorm running stats from `--bn_calib_batches` train
