@@ -120,6 +120,11 @@ CONFIGS.append({**next(c for c in CONFIGS if c["name"] == "+invariant"), "name":
 CONFIGS.append(
     {**CONFIGS[-1], "name": "inv_drop0_150m", "hidden_dim": 1280, "num_layers": 12, "batch_size": 16, "max_epochs": 29}
 )
+# inv_drop0 with a quarter of the structures unmasked: probes embed mask-free inputs, which the BatchNorm statistics
+# of a run that always masks do not fit
+CONFIGS.append(
+    {**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_unmask", "unmasked_frac": 0.25}
+)
 # The random-init probe control reuses this config's checkpoints (architecture + hparams, fresh weights)
 RANDOM_INIT_OF = "+invariant"  # the final cumulative config
 

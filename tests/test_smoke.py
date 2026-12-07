@@ -1126,3 +1126,20 @@ def test_pearson_survives_an_outlier_prediction():
         metrics.update(preds[i : i + 256], target[i : i + 256])
     expected = np.corrcoef(preds.numpy(), target.numpy())[0, 1]
     assert metrics.compute()["test/pearson"].item() == pytest.approx(expected, abs=1e-3)
+
+
+def test_unmasked_frac_leaves_whole_graphs_unmasked():
+    """--unmasked_frac of the graphs get no mask at all; the rest are masked as usual; an unmasked batch has no NaN."""
+    from step.data.transforms import MaskType
+
+    torch.manual_seed(0)
+    x = torch.randint(0, 20, (200,))
+    masked = [MaskType(0.15, unmasked_frac=0.25)(Data(x=x.clone())).mask.any().item() for _ in range(400)]
+    assert 0.18 < 1 - sum(masked) / len(masked) < 0.32
+    assert all(MaskType(0.15)(Data(x=x.clone())).mask.any() for _ in range(50))
+
+    model = make_model("invariant").eval()
+    batch = make_batch()
+    batch.mask = torch.zeros_like(batch.mask)
+    out = model.losses(batch)
+    assert all(torch.isfinite(v) for v in out.values()), out

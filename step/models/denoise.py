@@ -211,8 +211,12 @@ class DenoiseModel(LightningModule):
         batch = self.forward(batch)
         noise_loss = F.mse_loss(batch.noise_pred, batch.noise)
         target = batch.orig_x if self.predict_all else batch.orig_x[batch.mask]
-        pred_loss = F.cross_entropy(batch.type_pred, target)
-        acc = metrics.functional.accuracy(batch.type_pred, target, task="multiclass", num_classes=20)
+        if target.numel():
+            pred_loss = F.cross_entropy(batch.type_pred, target)
+            acc = metrics.functional.accuracy(batch.type_pred, target, task="multiclass", num_classes=20)
+        else:  # a batch of only unmasked graphs (--unmasked_frac): zero, not the NaN of an empty mean
+            pred_loss = batch.type_pred.sum()
+            acc = pred_loss.detach()
         loss = noise_loss * self.alpha + (1 - self.alpha) * pred_loss
         return {"loss": loss, "noise_loss": noise_loss, "pred_loss": pred_loss, "pred_acc": acc}
 

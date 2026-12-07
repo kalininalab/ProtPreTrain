@@ -39,6 +39,9 @@ parser.add_argument("--predict_all", type=str_to_bool, default=False)
 parser.add_argument("--posnoise", type=float, default=1.0)
 parser.add_argument("--masktype", type=str, default="normal", choices=["normal", "ankh", "bert"])
 parser.add_argument("--maskfrac", type=float, default=0.15)
+parser.add_argument(
+    "--unmasked_frac", type=float, default=0.0, help="Share of structures left fully unmasked (--masktype normal only)"
+)
 parser.add_argument("--radius", type=int, default=10)
 parser.add_argument(
     "--pe",
@@ -135,7 +138,10 @@ masktype_transform = {"normal": MaskType, "ankh": MaskTypeAnkh, "bert": MaskType
 # At load time RandomWalkPE stays on CPU: CUDA can't be initialised in forked dataloader workers.
 graph = graph_transforms(args.radius, args.pe, args.walk_length, cuda=args.clean_graph)
 pre_transforms = [pyg.transforms.Center(), pyg.transforms.NormalizeRotation()]
-transforms = [PosNoise(args.posnoise), masktype_transform[args.masktype](args.maskfrac)]
+if args.unmasked_frac and args.masktype != "normal":
+    parser.error("--unmasked_frac needs --masktype normal")
+mask_kwargs = {"unmasked_frac": args.unmasked_frac} if args.unmasked_frac else {}
+transforms = [PosNoise(args.posnoise), masktype_transform[args.masktype](args.maskfrac, **mask_kwargs)]
 if args.sequence_only:
     # Load-time rather than pre_transform, so existing processed chunks don't need reprocessing
     transforms.insert(0, SequenceOnly())

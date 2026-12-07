@@ -64,13 +64,20 @@ class PosNoise(BaseTransform):
 
 
 class MaskType(BaseTransform):
-    """Masks the type of the nodes in a graph."""
+    """Masks the type of the nodes in a graph.
 
-    def __init__(self, pick_prob: float):
+    ``unmasked_frac`` of the graphs are left untouched, so training also sees the mask-free inputs probes embed.
+    """
+
+    def __init__(self, pick_prob: float, unmasked_frac: float = 0.0):
         self.prob = pick_prob
+        self.unmasked_frac = unmasked_frac
 
     def forward(self, batch) -> torch.Tensor:
         mask = torch.rand_like(batch.x, dtype=torch.float32) < self.prob
+        # drawn only when used, so the default leaves the random stream of old runs unchanged
+        if self.unmasked_frac and torch.rand(()) < self.unmasked_frac:
+            mask[:] = False
         batch.orig_x = batch.x.clone()
         batch.x[mask] = 20
         batch.mask = mask
