@@ -1141,3 +1141,39 @@ def test_pearson_survives_an_outlier_prediction():
         metrics.update(preds[i : i + 256], target[i : i + 256])
     expected = np.corrcoef(preds.numpy(), target.numpy())[0, 1]
     assert metrics.compute()["test/pearson"].item() == pytest.approx(expected, abs=1e-3)
+
+
+def test_ablation_cells_differ_only_in_what_they_name(monkeypatch):
+    """Sequence x geometry cells: each new --ablation value changes the embedding, and hides exactly what it says."""
+    from step.data.datamodules import DownstreamDataModule
+
+    model = make_model("invariant").eval()
+    torch.manual_seed(0)
+    x = torch.randint(0, 20, (30,))
+    pos = torch.randn(30, 3).cumsum(0) * 2
+
+    def embed(ablation, x=x, pos=pos):
+        dm = DownstreamDataModule("unused.ckpt", "checkpoint", ablation=ablation)
+        monkeypatch.setattr(dm, "load_pretrained_model", lambda: model)
+        transform, pre_transform = dm._load_model_and_transforms()
+        data = transform(pre_transform(Data(x=x.clone(), pos=pos.clone())))
+        with torch.no_grad():
+            return model.predict_step(Batch.from_data_list([data]), 0).aggr_x
+
+    cells = ["none", "nodist", "chain", "structure", "topology", "masked_chain"]
+    out = {name: embed(name) for name in cells}
+    for i, a in enumerate(cells):
+        for b in cells[i + 1 :]:
+            assert not torch.allclose(out[a], out[b], atol=1e-4), (a, b)
+    other = (x + 1) % 20
+    for name in ["structure", "topology", "masked_chain"]:  # sequence hidden
+        assert torch.allclose(embed(name, x=other), out[name]), name
+    assert not torch.allclose(embed("nodist", x=other), out["nodist"], atol=1e-4)
+    # coordinates hidden: any other structure gives the same chain embedding
+    for name in ["chain", "masked_chain"]:
+        assert torch.allclose(embed(name, pos=pos.flip(0) * 3), out[name]), name
+    # lengths hidden: shrinking the structure inside the radius keeps the edges, so only true lengths notice
+    tight = pos * 0.01
+    for name, hidden in [("nodist", True), ("none", False)]:
+        same = torch.allclose(embed(name, pos=tight), embed(name, pos=tight * 0.5), atol=1e-4)
+        assert same == hidden, name

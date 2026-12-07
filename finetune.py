@@ -34,9 +34,17 @@ parser.add_argument("--hidden_dim", type=int, default=512)
 parser.add_argument("--dropout", type=float, default=0.2)
 parser.add_argument("--batch_size", type=int, default=256)
 parser.add_argument("--num_workers", type=int, default=0)
-parser.add_argument("--ablation", type=str, default="none", choices=["none", "sequence", "structure", "chain"])
 parser.add_argument(
-    "--ablation_maskfrac", type=float, default=1.0, help="Fraction of residues masked by --ablation structure"
+    "--ablation",
+    type=str,
+    default="none",
+    choices=["none", "sequence", "structure", "chain", "nodist", "topology", "masked_chain"],
+)
+parser.add_argument(
+    "--ablation_maskfrac",
+    type=float,
+    default=1.0,
+    help="Fraction of residues masked by the ablations that hide the sequence",
 )
 parser.add_argument(
     "--random_init", action="store_true", help="No-pretraining control: reinitialise the checkpoint model's weights"

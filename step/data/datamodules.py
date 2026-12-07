@@ -126,6 +126,19 @@ class FoldCompDataModule(LightningDataModule):
         )
 
 
+# --ablation name -> what is taken away: (coordinates replaced by a straight line, residue types masked,
+# peptide-bond edges only, edge lengths replaced by a constant). Only "sequence" keeps the line's radius edges.
+ABLATIONS = {
+    "none": (False, False, False, False),
+    "sequence": (True, False, False, False),
+    "structure": (False, True, False, False),
+    "chain": (True, False, True, False),
+    "nodist": (False, False, False, True),  # sequence + contacts, no distances
+    "topology": (False, True, False, True),  # contacts only
+    "masked_chain": (True, True, True, False),  # neither: chain length and residue index remain
+}
+
+
 class DownstreamDataModule(LightningDataModule):
     """Abstract class for downstream tasks.
 
@@ -149,7 +162,7 @@ class DownstreamDataModule(LightningDataModule):
         batch_size: int = 128,
         num_workers: int = 8,
         shuffle: bool = True,
-        ablation: Literal["none", "sequence", "structure", "chain"] = "none",
+        ablation: str = "none",
         ablation_maskfrac: float = 1.0,
         random_init: bool = False,
         random_init_seed: int = 0,
@@ -184,7 +197,8 @@ class DownstreamDataModule(LightningDataModule):
         self._transforms = None
         # (mean, std) of the train split's embeddings, fixed at the first setup and applied to every split
         self.embed_stats = None
-        if ablation in ("sequence", "chain") and feature_extract_model_source == "checkpoint":
+        self.line, self.mask_types, self.chain, self.constant_lengths = ABLATIONS[ablation]
+        if self.line and feature_extract_model_source == "checkpoint":
             # Both change the pre_transform (straight-line positions), so they need their own processed files
             self.kwargs["processed_name"] = "processed_sequence"
 
@@ -195,16 +209,16 @@ class DownstreamDataModule(LightningDataModule):
     def _optional_add_transform(self, hparams: dict):
         if self._uses_denoise_model:
             # SequenceOnly goes first, so that edges and PE are built from the straight-line positions
-            pre_transform = [SequenceOnly()] if self.ablation in ("sequence", "chain") else []
+            pre_transform = [SequenceOnly()] if self.line else []
             pre_transform = T.Compose(pre_transform + [T.Center(), T.NormalizeRotation()])
             # The graph is built at embedding time from the encoder's own hyperparameters, so processed files
             # don't go stale when radius or PE type change between checkpoints
-            transform = [StructureOnly(self.ablation_maskfrac)] if self.ablation == "structure" else []
+            transform = [StructureOnly(self.ablation_maskfrac)] if self.mask_types else []
             transform += graph_transforms(
                 hparams.get("radius", self.radius),
                 hparams.get("pe", "rw"),
                 hparams.get("walk_length", self.walk_length),
-                chain=self.ablation == "chain",
+                chain=self.chain,
             )
             transform = T.Compose(transform)
         else:
@@ -318,6 +332,9 @@ class DownstreamDataModule(LightningDataModule):
         """
         if self._transforms is None:
             self.model = self.load_pretrained_model() if self._uses_denoise_model else None
+            if self.model is not None:
+                # 3.8 A is the CA-CA bond length
+                self.model.constant_edge_length = 3.8 if self.constant_lengths else None
             self._transforms = self._optional_add_transform(dict(self.model.hparams) if self.model else {})
             self._needs_calibration = self.model is not None and (self.random_init or self.calibrate_bn)
         return self._transforms
