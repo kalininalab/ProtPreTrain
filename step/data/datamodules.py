@@ -148,7 +148,7 @@ class DownstreamDataModule(LightningDataModule):
         batch_size: int = 128,
         num_workers: int = 8,
         shuffle: bool = True,
-        ablation: Literal["none", "sequence", "structure"] = "none",
+        ablation: Literal["none", "sequence", "structure", "chain"] = "none",
         ablation_maskfrac: float = 1.0,
         random_init: bool = False,
         random_init_seed: int = 0,
@@ -183,8 +183,8 @@ class DownstreamDataModule(LightningDataModule):
         self._transforms = None
         # (mean, std) of the train split's embeddings, fixed at the first setup and applied to every split
         self.embed_stats = None
-        if ablation == "sequence" and feature_extract_model_source == "checkpoint":
-            # Sequence ablation changes the pre_transform, so it needs its own processed files
+        if ablation in ("sequence", "chain") and feature_extract_model_source == "checkpoint":
+            # Both change the pre_transform (straight-line positions), so they need their own processed files
             self.kwargs["processed_name"] = "processed_sequence"
 
     @property
@@ -194,7 +194,7 @@ class DownstreamDataModule(LightningDataModule):
     def _optional_add_transform(self, hparams: dict):
         if self._uses_denoise_model:
             # SequenceOnly goes first, so that edges and PE are built from the straight-line positions
-            pre_transform = [SequenceOnly()] if self.ablation == "sequence" else []
+            pre_transform = [SequenceOnly()] if self.ablation in ("sequence", "chain") else []
             pre_transform = T.Compose(pre_transform + [T.Center(), T.NormalizeRotation()])
             # The graph is built at embedding time from the encoder's own hyperparameters, so processed files
             # don't go stale when radius or PE type change between checkpoints
@@ -203,6 +203,7 @@ class DownstreamDataModule(LightningDataModule):
                 hparams.get("radius", self.radius),
                 hparams.get("pe", "rw"),
                 hparams.get("walk_length", self.walk_length),
+                chain=self.ablation == "chain",
             )
             transform = T.Compose(transform)
         else:

@@ -153,10 +153,14 @@ class ClassificationModel(BaseModel):
         hidden_dim: int = 512,
         dropout: float = 0.2,
         head: str = "mlp",
+        per_class: bool = False,
     ):
         super().__init__()
         self.linear = make_head(head, hidden_dim, num_classes, dropout)
         self.num_classes = num_classes
+        # test-set recall per class (``test/recall_<class>``) for tasks with few classes; Lightning can only log
+        # scalar metrics, so it is not part of the MetricCollection
+        self.class_recall = MulticlassAccuracy(num_classes, average=None) if per_class else None
         self.epoch_metrics = self._stage_metrics(
             {
                 # micro: plain fraction correct, as the functional accuracy logged before
@@ -175,7 +179,17 @@ class ClassificationModel(BaseModel):
         loss = F.cross_entropy(y_hat, y)
         self.log(f"{step_name}/loss", loss, batch_size=batch.num_graphs, add_dataloader_idx=False)
         self._log_epoch_metrics(step_name, y_hat.float(), y, batch.num_graphs)
+        if step_name == "test" and self.class_recall is not None:
+            self.class_recall.update(y_hat.float(), y)
         return dict(loss=loss)
+
+    def on_test_epoch_end(self):
+        """Log the per-class recalls accumulated over the test set."""
+        if self.class_recall is None:
+            return
+        for i, value in enumerate(self.class_recall.compute()):
+            self.log(f"test/recall_{i}", value)
+        self.class_recall.reset()
 
 
 class HomologyModel(ClassificationModel):

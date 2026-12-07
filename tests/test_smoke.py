@@ -1090,3 +1090,36 @@ def test_deeploc_foldcomp_db_rejects_error_page(tmp_path, monkeypatch):
     (upstream / "db.index").write_bytes(b"0\t0\t10\n")
     build.ensure_foldcomp_db(db)
     assert db.read_bytes() == b"structures" and Path(f"{db}.index").read_bytes() == b"0\t0\t10\n"
+
+
+def test_chain_ablation_keeps_only_peptide_bonds():
+    """--ablation chain links residue i to i+1 only; --ablation sequence also links i to i+2 (10 A radius)."""
+    from step.data.datamodules import DownstreamDataModule
+
+    def separations(ablation):
+        dm = DownstreamDataModule("unused.ckpt", "checkpoint", ablation=ablation)
+        transform, pre_transform = dm._optional_add_transform({"radius": 10, "pe": "seq"})
+        data = Data(x=torch.zeros(6, dtype=torch.long), pos=torch.randn(6, 3))
+        src, dst = transform(pre_transform(data)).edge_index
+        return sorted((dst - src).tolist()), dm.kwargs.get("processed_name")
+
+    assert separations("chain") == ([-1] * 5 + [1] * 5, "processed_sequence")
+    assert sorted(set(separations("sequence")[0])) == [-2, -1, 1, 2]
+
+
+def test_per_class_recall_reaches_the_test_results():
+    """per_class=True adds one scalar recall per class to trainer.test, each the fraction of that class found."""
+    import lightning.pytorch as pl
+    from torch_geometric.loader import DataLoader
+
+    from step.models.downstream import ClassificationModel
+
+    data = [Data(x=torch.randn(8), y=i % 5) for i in range(40)]  # balanced, so mean recall == accuracy
+    trainer = pl.Trainer(
+        accelerator="cpu", logger=False, enable_checkpointing=False, enable_progress_bar=False, max_epochs=1
+    )
+    model = ClassificationModel(num_classes=5, per_class=True)
+    trainer.fit(model, DataLoader(data, batch_size=16), DataLoader(data, batch_size=16))
+    out = trainer.test(model, DataLoader(data, batch_size=16), verbose=False)[0]
+    assert sum(out[f"test/recall_{i}"] for i in range(5)) / 5 == pytest.approx(out["test/acc"])
+    assert ClassificationModel(num_classes=5).class_recall is None

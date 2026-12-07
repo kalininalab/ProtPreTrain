@@ -7,15 +7,28 @@ from torch_geometric.transforms import BaseTransform
 from torch_geometric.utils import to_dense_adj
 
 
-def graph_transforms(radius: float, pe: str = "rw", walk_length: int = 20, cuda: bool = False) -> list:
+def graph_transforms(
+    radius: float, pe: str = "rw", walk_length: int = 20, cuda: bool = False, chain: bool = False
+) -> list:
     """Transforms that build the residue graph from `pos`: radius edges, plus RandomWalkPE when pe == "rw".
+
+    ``chain=True`` replaces the radius edges with peptide bonds only (the --ablation chain graph).
 
     The "seq" and "none" encodings are computed inside the model, so they need no transform.
     """
-    transforms = [T.RadiusGraph(radius), T.ToUndirected()]
+    transforms = [ChainGraph() if chain else T.RadiusGraph(radius), T.ToUndirected()]
     if pe == "rw":
         transforms.append(RandomWalkPE(walk_length, attr_name="pe", cuda=cuda))
     return transforms
+
+
+class ChainGraph(BaseTransform):
+    """Connect residue i to i + 1 only: the peptide bonds of a single chain."""
+
+    def forward(self, data: Data) -> Data:
+        idx = torch.arange(data.x.size(0))
+        data.edge_index = torch.stack([idx[:-1], idx[1:]])
+        return data
 
 
 class RandomWalkPE(BaseTransform):

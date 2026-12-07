@@ -25,7 +25,7 @@ parser.add_argument("--hidden_dim", type=int, default=512)
 parser.add_argument("--dropout", type=float, default=0.2)
 parser.add_argument("--batch_size", type=int, default=256)
 parser.add_argument("--num_workers", type=int, default=0)
-parser.add_argument("--ablation", type=str, default="none", choices=["none", "sequence", "structure"])
+parser.add_argument("--ablation", type=str, default="none", choices=["none", "sequence", "structure", "chain"])
 parser.add_argument(
     "--ablation_maskfrac", type=float, default=1.0, help="Fraction of residues masked by --ablation structure"
 )
@@ -81,7 +81,7 @@ head_kwargs = dict(hidden_dim=config.hidden_dim, dropout=config.dropout, head=co
 if config.dataset == "homology":
     model = HomologyModel(num_classes=1195, **head_kwargs)
 elif config.dataset == "deeploc":
-    model = ClassificationModel(num_classes=10, **head_kwargs)
+    model = ClassificationModel(num_classes=10, per_class=True, **head_kwargs)
 elif config.dataset == "dti":
     if config.head != "mlp":
         parser.error("--head linear is not supported for dti")
