@@ -38,13 +38,13 @@ parser.add_argument(
     "--ablation",
     type=str,
     default="none",
-    choices=["none", "sequence", "structure", "nodist", "topology", "masked_sequence"],
+    choices=["none", "sequence", "structure"],
 )
 parser.add_argument(
     "--ablation_maskfrac",
     type=float,
     default=1.0,
-    help="Fraction of residues masked by the ablations that hide the sequence",
+    help="Fraction of residues masked by --ablation structure",
 )
 parser.add_argument(
     "--random_init", action="store_true", help="No-pretraining control: reinitialise the checkpoint model's weights"

@@ -125,9 +125,8 @@ other sources are sequence models and get `transform = pre_transform = None`.
   `key.json` (random-init seed/calibration, `EMBED_CACHE_VERSION`); a mismatching key drops every cached split.
   `--calibrate_bn` runs the same BatchNorm calibration on a checkpoint's own weights (the untrained step-0
   checkpoint of the dynamics study, which `benchmark.py dynamics probe` passes it for).
-- `--ablation sequence|structure` injects `SequenceOnly`/`StructureOnly` transforms to zero out one modality;
-  The sequence x geometry grid (`datamodules.ABLATIONS`): `none`, `nodist` (radius edges, every length 3.8 A),
-  `sequence`, and with residue types masked `structure`, `topology`, `masked_sequence`. Only applies to our `checkpoint` model. `--embed_cache` does not key on the ablation: give each
+- `--ablation sequence|structure` injects `SequenceOnly`/`StructureOnly` transforms to zero out one modality.
+  Only applies to our `checkpoint` model. `--embed_cache` does not key on the ablation: give each
   mode its own output tree.
 
 ## Gotchas

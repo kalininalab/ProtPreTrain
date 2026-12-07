@@ -153,8 +153,6 @@ class DenoiseModel(LightningModule):
         self.aggr = pyg.nn.aggr.MeanAggregation()
         # predict_step also returns every layer's pooled embedding as ``layer_x`` (finetune.py --layer)
         self.layer_embeddings = False
-        # set at embedding time (--ablation nodist/topology): every edge gets this length instead of its own
-        self.constant_edge_length = None
         self.redraw_projection = RedrawProjection(
             self.convs, redraw_interval=1000 if attn_type == "performer" else None
         )
@@ -164,10 +162,7 @@ class DenoiseModel(LightningModule):
         if self.hparams.edge_dim == 0:
             return None
         src, dst = batch.edge_index
-        length = (batch.pos[dst] - batch.pos[src]).norm(dim=-1)
-        if self.constant_edge_length is not None:
-            length = torch.full_like(length, self.constant_edge_length)
-        return self.rbf(length)
+        return self.rbf((batch.pos[dst] - batch.pos[src]).norm(dim=-1))
 
     def encode(self, batch: Data, edge_attr: torch.Tensor | None, layers: list | None = None) -> torch.Tensor:
         """Per-node embeddings from residue types, positional encoding, and (unless invariant) raw coordinates.
