@@ -131,7 +131,14 @@ class RegressionModel(BaseModel):
         super().__init__()
         self.linear = make_head(head, hidden_dim, 1, dropout)
         self.epoch_metrics = self._stage_metrics(
-            {"mae": MeanAbsoluteError, "r2": R2Score, "spearman": SpearmanCorrCoef, "pearson": PearsonCorrCoef}
+            {
+                "mae": MeanAbsoluteError,
+                "r2": R2Score,
+                "spearman": SpearmanCorrCoef,
+                # float64: in float32, torchmetrics reports zero variance (NaN) when a few extreme predictions
+                # dominate it, although the correlation is well defined
+                "pearson": lambda: PearsonCorrCoef().set_dtype(torch.float64),
+            }
         )
 
     def shared_step(self, batch: Data, batch_idx: int = 0, *, step_name: str = "train") -> dict:

@@ -1124,3 +1124,20 @@ def test_per_class_recall_reaches_the_test_results():
     out = trainer.test(model, DataLoader(data, batch_size=16), verbose=False)[0]
     assert sum(out[f"test/recall_{i}"] for i in range(5)) / 5 == pytest.approx(out["test/acc"])
     assert ClassificationModel(num_classes=5).class_recall is None
+
+
+def test_pearson_survives_an_outlier_prediction():
+    """One extreme prediction among thousands must not turn Pearson into NaN (float32 false zero variance)."""
+    import numpy as np
+
+    from step.models.downstream import RegressionModel
+
+    g = torch.Generator().manual_seed(0)
+    target = torch.randn(27217, generator=g)
+    preds = 0.7 * target + torch.randn(27217, generator=g)
+    preds[0] = 600.0
+    metrics = RegressionModel().stage_metrics("test")
+    for i in range(0, len(target), 256):
+        metrics.update(preds[i : i + 256], target[i : i + 256])
+    expected = np.corrcoef(preds.numpy(), target.numpy())[0, 1]
+    assert metrics.compute()["test/pearson"].item() == pytest.approx(expected, abs=1e-3)
