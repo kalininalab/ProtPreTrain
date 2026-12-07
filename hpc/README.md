@@ -103,8 +103,8 @@ condor_submit -a 'runfile=hpc/runs/bench_table.txt' hpc/cpu.sub   # -> bench/res
 Homology probes write `probe_h<seed>.{json,log,mlflow.db}` and cache embeddings in `<run>/embeddings/`; any other
 dataset writes `probe_<dataset>_h<seed>.*` and `<run>/embeddings_<dataset>/`. `table` reports every dataset that has
 results (metrics per dataset: `PROBE_METRICS` in the script). A run whose summary json already exists is skipped, so
-regenerating a queue file after failures only resubmits what is missing. `probe --head linear` runs a linear probe
-instead (`probe_lin_h<seed>`, `probe_<dataset>_lin_h<seed>`; `table --head linear` -> `results_linear.md`). `--preset scale` needs
+regenerating a queue file after failures only resubmits what is missing. `probe` runs a linear probe
+(`--head mlp` for an MLP) (`probe_lin_h<seed>`, `probe_<dataset>_lin_h<seed>`; `table --head linear` -> `results_linear.md`). `--preset scale` needs
 `prepare_afdb_rep_v4.txt` to have finished first.
 
 ### Rerunning probes after a protocol change
@@ -159,7 +159,7 @@ condor_submit -a 'runfile=hpc/runs/dynamics_analyze.txt' hpc/cpu.sub            
 The final model trains on the whole afdb_rep_v4 (`--preset full`: the scale model, all 2.24M structures, 10 epochs)
 through the dynamics machinery, so it keeps checkpoints at steps 0, 500, 1k, 2k, 4k, ... and the last step. A watcher
 job on the submit node (`hpc/watch.sub`, scheduler universe) checks every 15 min for new kept checkpoints and queues
-one GPU job per checkpoint: it embeds the four downstream datasets once, trains an MLP and a linear head on each
+one GPU job per checkpoint: it embeds the four downstream datasets once, trains a linear head on each
 (one head seed), and refreshes `<out>/dynamics/dynamics.{csv,md}`, `dynamics_vs_step.png` and `dynamics_vs_loss.png`.
 
 ```bash
@@ -171,7 +171,7 @@ condor_submit -a 'request_GPUs=2' -a 'request_CPUs=16' -a 'request_memory=64G' \
 condor_submit -a 'config=+invariant' hpc/watch.sub               # exits once training is done and all is queued
 # afterwards, the final checkpoint with all head seeds:
 python3 scripts/benchmark.py --out /home/s8ilsena/step/full dynamics probe --config +invariant --steps <last step> \
-    --heads mlp linear --head_seeds 0 1 2 --condor hpc/runs/full_final_probe.txt -- --num_workers 7
+    --heads linear --head_seeds 0 1 2 --condor hpc/runs/full_final_probe.txt -- --num_workers 7
 ```
 
 - Steps count optimizer steps, so the schedule depends on the GPU count: with DDP the global batch is

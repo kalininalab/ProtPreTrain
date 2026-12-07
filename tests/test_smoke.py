@@ -726,7 +726,8 @@ def test_dynamics_probe_and_analyze(tmp_path):
         return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
 
     queue = tmp_path / "q.txt"
-    probe = ["probe", "--datasets", "fluorescence", "stability", "--head_seeds", "0", "1", "--condor", str(queue)]
+    probe = ["probe", "--datasets", "fluorescence", "stability", "--heads", "mlp", "--head_seeds", "0", "1"]
+    probe += ["--condor", str(queue)]
     bench(*probe, "--", "--num_workers", "7")
     lines = queue.read_text().splitlines()
     assert len(lines) == len(steps) * 2 * 2
@@ -870,7 +871,20 @@ def test_dynamics_layer_probes(tmp_path):
         return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
 
     queue = tmp_path / "q.txt"
-    bench("probe", "--datasets", "homology", "--head_seeds", "0", "--layers", "0", "2", "--condor", str(queue))
+    bench(
+        "probe",
+        "--datasets",
+        "homology",
+        "--heads",
+        "mlp",
+        "--head_seeds",
+        "0",
+        "--layers",
+        "0",
+        "2",
+        "--condor",
+        str(queue),
+    )
     lines = queue.read_text().splitlines()
     assert len(lines) == 2 * 2 and sum("--layer 2" in line for line in lines) == 2
     assert any("probes/step_0000500/probe_L0_h0.json" in line for line in lines)
@@ -888,6 +902,37 @@ def test_dynamics_layer_probes(tmp_path):
     fold = layers[layers["metric"] == "fold acc"].set_index(["step", "layer"])["value"]
     assert fold[(1000, 2)] == pytest.approx(0.3) and fold[(500, 0)] == pytest.approx(0.05)
     assert (out / "dynamics_layers.png").exists() and (out / "dynamics_layers.md").exists()
+
+
+def test_dynamics_defaults_to_the_linear_head(tmp_path):
+    """Without --heads only linear probes are queued, and analyze works on a run that has no MLP results at all."""
+    import json
+    import subprocess
+    import sys
+
+    import pandas as pd
+
+    script = Path(__file__).parents[1] / "scripts" / "benchmark.py"
+    run = tmp_path / "dynamics" / "+invariant_s0"
+    (run / "checkpoints").mkdir(parents=True)
+    for step in (500, 1000):
+        stem = run / "checkpoints" / f"step_{step:07d}"
+        stem.with_suffix(".ckpt").write_bytes(b"")
+        record = {"step": step, "epoch": 0, "planned_steps": 1000, "val/loss": 1.0, "val/noise_loss": 1.0}
+        stem.with_suffix(".json").write_text(json.dumps(record | {"val/pred_loss": 2.0, "val/pred_acc": 0.1}))
+    queue = tmp_path / "q.txt"
+    cmd = [sys.executable, str(script), "--out", str(tmp_path), "dynamics"]
+    probe = [*cmd, "probe", "--datasets", "homology", "--head_seeds", "0", "--condor", str(queue)]
+    subprocess.run(probe, check=True, capture_output=True)
+    lines = queue.read_text().splitlines()
+    assert len(lines) == 2 and all("--head linear" in x and "probe_lin_h0.json" in x for x in lines)
+    for i, step in enumerate((500, 1000)):
+        pdir = run / "probes" / f"step_{step:07d}"
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "probe_lin_h0.json").write_text(json.dumps({"test_fold/acc": 0.1 + i}))
+    subprocess.run([*cmd, "analyze"], check=True, capture_output=True)
+    table = pd.read_csv(tmp_path / "dynamics" / "dynamics.csv")
+    assert table["homology_lin/test_fold/acc"].tolist() == [0.1, 1.1]
 
 
 def _load_script(name: str):

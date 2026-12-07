@@ -69,7 +69,7 @@ parser.add_argument(
     default=True,
     help="Z-score embedding features with the train split's mean/std before the head",
 )
-parser.add_argument("--head", type=str, default="mlp", choices=["mlp", "linear"], help="Head on frozen embeddings")
+parser.add_argument("--head", type=str, default="linear", choices=["mlp", "linear"], help="Head on frozen embeddings")
 parser.add_argument("--seed", type=int, default=42)
 parser.add_argument("--max_epochs", type=int, default=10000)
 parser.add_argument("--experiment", type=str, default=None, help="MLflow experiment name; defaults to the dataset")

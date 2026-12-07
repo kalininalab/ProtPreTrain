@@ -21,7 +21,7 @@ python train.py --dataset afdb_rep_v4 --hidden_dim 512 --num_layers 12 --masktyp
 # Small end-to-end smoke run (~30 s on one GPU): m_jannaschii is the smallest foldcomp DB (8 MB, 1773 structures)
 python train.py --dataset m_jannaschii --subset 256 --val_size 32 --hidden_dim 192 --num_layers 2 --max_epochs 1
 
-# Downstream eval: freeze an encoder, embed the dataset, train an MLP head (raw data must be in data/<task>/raw)
+# Downstream eval: freeze an encoder, embed the dataset, train a linear head (raw data must be in data/<task>/raw)
 python finetune.py --dataset fluorescence --model_source checkpoint --model checkpoints/<run_id>/<file>.ckpt
 python finetune.py --dataset homology --model_source ankh --model ankh-base
 python finetune.py --dataset stability --model_source prostt5 --model Rostlab/ProstT5 --ablation sequence
@@ -95,8 +95,8 @@ commits below 80% docstring coverage, so new public functions/classes need a doc
 The key design point: the encoder is **never** fine-tuned. `DownstreamDataModule.setup()` builds the dataset,
 then `embed_splits()` runs the frozen feature extractor over every split up front and replaces the split with a
 plain list of `Data` objects whose `x` is the embedding, then z-scores each embedding feature with the train split's
-mean/std (`--no-standardize` turns it off; caches hold raw embeddings). Only a small head then trains: an MLP, or a
-linear probe with `--head linear`.
+mean/std (`--no-standardize` turns it off; caches hold raw embeddings). Only a small head then trains: a linear probe
+(the default; the only head results are reported for), or an MLP with `--head mlp`.
 `feature_extract_model_source` selects the extractor (local `checkpoint` = our `DenoiseModel`,
 plus `huggingface`, `ankh`, `prostt5` baselines) and *also* controls whether graph transforms are applied at all — the
 other sources are sequence models and get `transform = pre_transform = None`.
@@ -157,6 +157,6 @@ other sources are sequence models and get `transform = pre_transform = None`.
   kept checkpoints in `<out>/dynamics/<config>_s<seed>/`, probes per kept step in `probes/step_<N>/`, results in
   `<out>/dynamics/dynamics.{csv,md}`, `dynamics_corr.csv` and plots (experiment `step-dynamics`).
   `--preset full` (whole afdb_rep_v4, 10 epochs) is the final run; `dynamics probe --per_checkpoint` (driven by the
-  `hpc/watch.sub` scheduler-universe watcher) probes each kept checkpoint with MLP and linear heads while it trains.
+  `hpc/watch.sub` scheduler-universe watcher) probes each kept checkpoint with a linear head while it trains.
 - `--ckpt_every_n_steps` adds a *second* `last.ckpt` callback: one `ModelCheckpoint` accepts a single trigger, and
   with `every_n_train_steps` alone it never saves at epoch end.

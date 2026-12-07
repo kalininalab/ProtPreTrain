@@ -949,9 +949,9 @@ def main():
         "--dataset", choices=list(PROBE_METRICS), default=PROBE["dataset"], help="finetune.py downstream dataset"
     )
 
-    sub.choices["probe"].add_argument("--head", choices=["mlp", "linear"], default="mlp", help="finetune.py --head")
+    sub.choices["probe"].add_argument("--head", choices=["mlp", "linear"], default="linear", help="finetune.py --head")
     p = sub.add_parser("table", help="Aggregate jsons into results.csv / results.md")
-    p.add_argument("--head", choices=["mlp", "linear"], default="mlp", help="Which probes to tabulate")
+    p.add_argument("--head", choices=["mlp", "linear"], default="linear", help="Which probes to tabulate")
 
     p = sub.add_parser(
         "dynamics", help="Downstream probes of checkpoints kept during pretraining", description=cmd_dynamics.__doc__
@@ -965,7 +965,7 @@ def main():
     )
     p.add_argument("--datasets", nargs="+", choices=list(PROBE_METRICS), default=list(PROBE_METRICS), help="probe")
     p.add_argument("--head_seeds", type=int, nargs="+", default=[0, 1, 2], help="probe")
-    p.add_argument("--heads", nargs="+", choices=list(HEADS), default=["mlp"], help="finetune.py --head (probe)")
+    p.add_argument("--heads", nargs="+", choices=list(HEADS), default=["linear"], help="finetune.py --head (probe)")
     p.add_argument(
         "--per_checkpoint",
         action="store_true",
