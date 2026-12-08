@@ -1188,3 +1188,31 @@ def test_unmasked_frac_leaves_whole_graphs_unmasked():
     batch.mask = torch.zeros_like(batch.mask)
     out = model.losses(batch)
     assert all(torch.isfinite(v) for v in out.values()), out
+
+
+def test_enzymeclass_keeps_one_conformation_per_residue():
+    """Alternate conformations (same number, atoms on top of each other) go; insertion-coded residues stay."""
+    import importlib.util
+
+    path = Path(__file__).parents[1] / "scripts" / "build_enzymeclass.py"
+    spec = importlib.util.spec_from_file_location("build_enzymeclass", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    numbers = [1, 1, 2, 2, 2, 3, 3]
+    pos = [[0, 0, 0], [0.3, 0, 0], [3.8, 0, 0], [3.9, 0, 0], [3.8, 0.1, 0], [7.6, 0, 0], [11.4, 0, 0]]
+    assert module.one_per_residue(numbers, pos) == [0, 2, 5, 6]
+
+
+def test_layer_norm_is_the_same_in_train_and_eval():
+    """norm="layer_norm" keeps no running statistics, so both modes embed identically; the default keeps BatchNorm."""
+    from torch.nn.modules.batchnorm import _BatchNorm
+
+    assert any(isinstance(m, _BatchNorm) for m in make_model("invariant").modules())
+    model = make_model("invariant", norm="layer_norm", dropout=0.0)
+    assert not any(isinstance(m, _BatchNorm) for m in model.modules())
+    assert all(conv.norm1.mode == "node" for conv in model.convs)
+    batch = make_batch()
+    with torch.no_grad():
+        train = model.train().encode(batch, model.edge_features(batch))
+        eval_ = model.eval().encode(batch, model.edge_features(batch))
+    torch.testing.assert_close(train, eval_)

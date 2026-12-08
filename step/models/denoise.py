@@ -104,6 +104,7 @@ class DenoiseModel(LightningModule):
         lr: float = 1e-4,
         scheduler: Literal["cosine", "legacy"] = "legacy",
         warmup_frac: float = 0.05,
+        norm: Literal["batch_norm", "layer_norm"] = "batch_norm",
         **kwargs,
     ):
         super(DenoiseModel, self).__init__()
@@ -142,7 +143,14 @@ class DenoiseModel(LightningModule):
             )
             local = pyg.nn.GINEConv(nn, edge_dim=edge_dim) if edge_dim > 0 else pyg.nn.GINConv(nn)
             conv = pyg.nn.GPSConv(
-                hidden_dim, local, heads=heads, attn_type=attn_type, attn_kwargs={"dropout": dropout}
+                hidden_dim,
+                local,
+                heads=heads,
+                attn_type=attn_type,
+                attn_kwargs={"dropout": dropout},
+                norm=norm,
+                # per residue: PyG's LayerNorm default ("graph") normalises over the whole protein
+                norm_kwargs={"mode": "node"} if norm == "layer_norm" else None,
             )
             self.convs.append(conv)
         if invariant:

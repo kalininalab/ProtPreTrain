@@ -34,6 +34,9 @@ parser.add_argument("--pos_dim", type=int, default=64)
 parser.add_argument("--num_layers", type=int, default=12)
 parser.add_argument("--attn_type", type=str, default="performer")
 parser.add_argument("--dropout", type=float, default=0.1)
+parser.add_argument(
+    "--norm", choices=["batch_norm", "layer_norm"], default="batch_norm", help="Normalisation in the GPS layers"
+)
 parser.add_argument("--alpha", type=float, default=0.5)
 parser.add_argument("--predict_all", type=str_to_bool, default=False)
 parser.add_argument("--posnoise", type=float, default=1.0)
