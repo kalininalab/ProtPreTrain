@@ -64,6 +64,8 @@ commits below 80% docstring coverage, so new public functions/classes need a doc
     so the graph comes from the noisy coordinates.
   - Downstream datasets bake only `Center`/`NormalizeRotation` into `pre_transform`; the graph is built by
     `graph_transforms` at embedding time from the *checkpoint's* hparams (radius, pe), so processed files never go stale.
+- `--norm`: `batch_norm` (default, what every earlier checkpoint has) or `layer_norm` (per residue, no running
+  statistics; config `inv_drop0_ln`).
 - `--pe`: `seq` (default; sinusoidal residue index, computed in-model), `none`, or `rw` — `RandomWalkPE`, a dense
   O(N³·walk_length) CPU transform in the dataloader workers, ~13× slower loading (~65× near 1000 residues).
 - `step/models/denoise.py:DenoiseModel` — embeds AA type + raw coordinates (`pos_dim`) + PE into `hidden_dim`
@@ -115,7 +117,8 @@ other sources are sequence models and get `transform = pre_transform = None`.
   foldcomp bytes in `deeploc_structures.h5`). Proteins without an AlphaFold structure are left out. Its downloads are
   pinned in the build script, its outputs in `download_downstream.py`, which runs the build for `deeploc`.
 - `EnzymeClassDataset` (7 top-level EC classes, ProteinShake, experimental PDB chains, `structure_split_0.7`) is built
-  by `scripts/build_enzymeclass.py`, which needs `fastavro` in a throwaway env (`uv run --with`); its test split is
+  by `scripts/build_enzymeclass.py`, which needs `fastavro` in a throwaway env (`uv run --with`) and keeps one
+  conformation per residue (ProteinShake lists alternates as extra residues); its test split is
   very imbalanced (EC 3 is 55%, EC 5-7 have 12/4/3 chains), so read MCC next to accuracy.
 - Heads use `LazySimpleMLP` (LazyLinear) so embedding dimension does not need to be known in advance.
 - `--random_init` (no-pretraining control) builds the checkpoint's architecture with weights seeded by

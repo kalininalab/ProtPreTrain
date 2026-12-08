@@ -116,9 +116,9 @@ DATASETS = {
             "build": "build_enzymeclass.py",
             "with": "fastavro",
             "files": {
-                "enzymeclass_train.json": "9d1523272ddb2c4f357b3eff73d2e5e6286a23b0a691036251f9b574224e9aad",
-                "enzymeclass_valid.json": "b2471ed2d7288df90cf7ba8e073d83052301bd4ae0c35887f511435559d46c03",
-                "enzymeclass_test.json": "1f15c7ca2f764fc573995f75f3c612f524f6b3482e619f6c28b5910af2eb7614",
+                "enzymeclass_train.json": "00f0151c99aefdd725be7ae3b956420e98eb728ff35e492a84967d27d7d935b1",
+                "enzymeclass_valid.json": "75e900574ee4b19af8b0d03bbab673c95e4fe95f9dcd9dfbb917c99817dbd4bd",
+                "enzymeclass_test.json": "ab731462a19f74d50bc2a8b439d63bcd632072f5e12017c75031bd42b7aed6c0",
             },
         },
     ],

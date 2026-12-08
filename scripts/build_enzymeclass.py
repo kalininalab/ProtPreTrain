@@ -11,6 +11,9 @@ Zenodo record 15259912, CC-BY 4.0, pinned by SHA-256. The split is the one store
 structure split, because its default *random* split lets near-identical chains into train and test. Chains the split
 marks ``none`` are left out. Records are shuffled with a fixed seed.
 
+ProteinShake lists every alternate conformation of a residue as a further residue (same ``residue_number``, CA within a
+fraction of an angstrom), which corrupts sequence and graph; only the first is kept (``one_per_residue``).
+
 Needs only fastavro, which is not a project dependency, hence ``uv run --with``.
 """
 
@@ -19,6 +22,7 @@ import collections
 import gzip
 import hashlib
 import json
+import math
 import random
 import urllib.error
 import urllib.request
@@ -56,6 +60,18 @@ def download(path: Path, attempts: int = 80) -> Path:
     return path
 
 
+def one_per_residue(numbers, pos, max_distance: float = 2.0) -> list:
+    """Indices to keep: drop a record numbered like the last kept one and closer to it than ``max_distance`` A.
+
+    The distance test keeps insertion-coded residues, which share a number but sit a peptide bond (3.8 A) apart.
+    """
+    keep = []
+    for i, number in enumerate(numbers):
+        if not (keep and number == numbers[keep[-1]] and math.dist(pos[i], pos[keep[-1]]) < max_distance):
+            keep.append(i)
+    return keep
+
+
 def main():
     """Download, convert to one json per split."""
     import fastavro
@@ -68,6 +84,7 @@ def main():
 
     splits = {name: [] for name in SPLITS}
     dropped = 0
+    conformers = 0
     with gzip.open(download(root / "download" / NAME), "rb") as f:
         for record in fastavro.reader(f):
             protein, residue = record["protein"], record["residue"]
@@ -76,15 +93,18 @@ def main():
                 dropped += 1
                 continue
             pos = [[round(c, 3) for c in xyz] for xyz in zip(residue["x"], residue["y"], residue["z"], strict=True)]
-            sequence = "".join(residue["residue_type"])
-            assert len(pos) == len(sequence), protein["ID"]
+            assert len(pos) == len(residue["residue_type"]) == len(residue["residue_number"]), protein["ID"]
+            keep = one_per_residue(residue["residue_number"], pos)
+            conformers += len(pos) - len(keep)
+            sequence = "".join(residue["residue_type"][i] for i in keep)
+            pos = [pos[i] for i in keep]
             label = int(protein["EC"].split(".")[0]) - 1
             assert 0 <= label < 7, (protein["ID"], protein["EC"])
             splits[split].append(dict(id=protein["ID"], label=label, sequence=sequence, pos=pos))
 
     raw = root / "raw"
     raw.mkdir(parents=True, exist_ok=True)
-    print(f"{args.split}: {dropped} chains marked 'none' left out")
+    print(f"{args.split}: {dropped} chains marked 'none' left out, {conformers} alternate conformations removed")
     for split, records in splits.items():
         records.sort(key=lambda r: r["id"])
         random.Random(0).shuffle(records)

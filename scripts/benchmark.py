@@ -125,6 +125,8 @@ CONFIGS.append(
 CONFIGS.append(
     {**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_unmask", "unmasked_frac": 0.25}
 )
+# inv_drop0 with per-residue LayerNorm: BatchNorm's stored statistics blow up on inputs unlike training's
+CONFIGS.append({**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_ln", "norm": "layer_norm"})
 # The random-init probe control reuses this config's checkpoints (architecture + hparams, fresh weights)
 RANDOM_INIT_OF = "+invariant"  # the final cumulative config
 
