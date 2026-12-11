@@ -88,6 +88,7 @@ parser.add_argument(
     choices=["cosine", "legacy"],
     help="cosine: warmup + one cosine decay over the whole run; legacy: fixed 10k-step warmup, 100k-step cycle",
 )
+parser.add_argument("--gradient_clip_val", type=float, default=0.0, help="Clip the gradient norm; 0 disables")
 parser.add_argument("--warmup_frac", type=float, default=0.05, help="Fraction of total steps spent warming up")
 parser.add_argument("--val_size", type=int, default=0, help="Structures held out for validation losses")
 parser.add_argument("--num_nodes", type=int, default=1, help="Computing nodes")
@@ -204,6 +205,7 @@ if args.keep_ckpt_steps:
 trainer = pl.Trainer(
     accelerator="auto",
     max_epochs=args.max_epochs,
+    gradient_clip_val=args.gradient_clip_val or None,
     # CPUs without native bf16 run bf16 autocast several times slower than fp32
     precision="bf16-mixed" if torch.cuda.is_available() else "32-true",
     strategy="auto",

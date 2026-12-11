@@ -50,7 +50,10 @@ def apply_edits(protein: Data, edit_operations: List[Tuple[str, int, str]]) -> D
 
 
 def extract_uniprot_id(title: str) -> str:
-    """Extract the UniProt ID from a foldcomp name."""
+    """Extract the UniProt ID from a foldcomp name (ESMAtlas entries keep their MGnify ID)."""
+    mgnify = re.search(r"MGYP\d+", title)  # "ESMFOLD V0 PREDICTION FOR MGYP002174220927"
+    if mgnify:
+        return mgnify.group()
     pattern1 = r"\(([A-Z0-9]{6,})\)"
     if " " in title:
         match1 = re.search(pattern1, title)

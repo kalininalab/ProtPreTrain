@@ -127,6 +127,17 @@ CONFIGS.append(
 )
 # inv_drop0 with per-residue LayerNorm: BatchNorm's stored statistics blow up on inputs unlike training's
 CONFIGS.append({**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_ln", "norm": "layer_norm"})
+# 4x the 155M model's parameters by width (depth stays 12), pretrained on ESMAtlas (37M MGnify structures)
+CONFIGS.append(
+    {**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_650m", "hidden_dim": 2784}
+    | {
+        "batch_size": 16,
+        "dataset": "highquality_clust30",
+        "max_epochs": 4,
+        "unmasked_frac": 0.25,
+        "gradient_clip_val": 1.0,
+    }
+)
 # The random-init probe control reuses this config's checkpoints (architecture + hparams, fresh weights)
 RANDOM_INIT_OF = "+invariant"  # the final cumulative config
 

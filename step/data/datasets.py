@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import time
+from functools import lru_cache
 from math import floor
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -21,6 +22,12 @@ from .parsers import ProtStructure, aminoacids
 from .utils import apply_edits, compute_edits, extract_uniprot_id, foldcomp_ca, smiles_to_ecfp
 
 
+@lru_cache(maxsize=None)
+def _open_db(path: str):
+    """One foldcomp handle per process: opening reads the whole index, which takes long for tens of millions."""
+    return foldcomp.open(path)
+
+
 class FoldCompDataset(Dataset):
     """Save FoldSeekDB as a PyTorch Geometric dataset, using the on-disk format."""
 
@@ -36,6 +43,7 @@ class FoldCompDataset(Dataset):
         self.pre_transform = pre_transform
         self.num_workers = num_workers
         self.chunk_size = chunk_size
+        self._num_entries = None
         root = f"data/{db_name}"
         os.makedirs(root, exist_ok=True)
         # Concurrent jobs on a fresh database would download and process it simultaneously; one does, the rest wait
@@ -74,24 +82,26 @@ class FoldCompDataset(Dataset):
         # One thread per joblib worker. Not set in __init__, since that would also pin the training process
         torch.set_num_threads(1)
         data_dict = {}
-        with foldcomp.open(self.raw_paths[0]) as db:
-            for idx in range(start_num, end_num):
-                name, pdb = db[idx]
-                ps = ProtStructure(pdb)
-                data = Data.from_dict(ps.get_graph())
-                data.uniprot_id = extract_uniprot_id(name)
-                if self.pre_transform:
-                    data = self.pre_transform(data)
-                data_dict[idx] = data
-        with h5py.File(self._chunk_name(start_num), "w") as h5py_file:
+        db = _open_db(self.raw_paths[0])
+        for idx in range(start_num, end_num):
+            name, pdb = db[idx]
+            ps = ProtStructure(pdb)
+            data = Data.from_dict(ps.get_graph())
+            data.uniprot_id = extract_uniprot_id(name)
+            if self.pre_transform:
+                data = self.pre_transform(data)
+            data_dict[idx] = data
+        # Written under another name and renamed, so an existing chunk is always complete and a rerun can skip it
+        tmp = self._chunk_name(start_num) + ".tmp"
+        with h5py.File(tmp, "w") as h5py_file:
             for idx, data in data_dict.items():
                 group = h5py_file.create_group(f"data_{idx}")
                 for k, v in data.items():
                     group.create_dataset(k, data=v)
+        os.replace(tmp, self._chunk_name(start_num))
 
     def _get_chunks(self) -> List[tuple[int, int]]:
-        with foldcomp.open(self.raw_paths[0]) as db:
-            num_entries = len(db)
+        num_entries = self.len()
         chunks = [(x, x + self.chunk_size) for x in range(0, num_entries, self.chunk_size)]
         chunks[-1] = (chunks[-1][0], num_entries)
         return chunks
@@ -104,7 +114,9 @@ class FoldCompDataset(Dataset):
         os.makedirs(f"{self.processed_dir}/data", exist_ok=True)
         print("Processing chunks in parallel...")
         Parallel(n_jobs=max(self.num_workers, 1))(
-            delayed(self.process_chunk)(start, finish) for start, finish in self._get_chunks()
+            delayed(self.process_chunk)(start, finish)
+            for start, finish in self._get_chunks()
+            if not os.path.exists(self._chunk_name(start))
         )
 
     def _chunk_lengths(self, start_num: int, end_num: int) -> np.ndarray:
@@ -140,9 +152,11 @@ class FoldCompDataset(Dataset):
             return data
 
     def len(self):
-        with foldcomp.open(self.raw_paths[0]) as db:
-            n = len(db)
-        return n
+        """Number of entries, read once: PyG asks on every item access of an unindexed dataset."""
+        if self._num_entries is None:
+            with foldcomp.open(self.raw_paths[0]) as db:
+                self._num_entries = len(db)
+        return self._num_entries
 
 
 class DownstreamDataset(InMemoryDataset):

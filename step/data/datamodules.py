@@ -8,6 +8,7 @@ import torch
 import torch_geometric.transforms as T
 from filelock import FileLock
 from lightning.pytorch import LightningDataModule, Trainer
+from torch.utils.data import Subset
 from torch_geometric.data import Data, Dataset
 from torch_geometric.loader import DataLoader
 from torch_geometric.transforms import BaseTransform
@@ -112,8 +113,9 @@ class FoldCompDataModule(LightningDataModule):
         keep = np.random.default_rng(0).permutation(keep) if self.val_size else keep
         val, keep = keep[: self.val_size], keep[self.val_size :]
         full = self.train
-        self.train = full.index_select(keep.tolist())
-        self.val = full.index_select(val.tolist()) if self.val_size else None
+        # Not index_select: it holds the indices as a Python list, which every loader worker ends up copying
+        self.train = Subset(full, keep)
+        self.val = Subset(full, val) if self.val_size else None
         if self.batch_sampling:
             self.lengths = self.lengths[keep]
 
