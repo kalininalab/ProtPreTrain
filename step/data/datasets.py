@@ -45,6 +45,7 @@ class FoldCompDataset(Dataset):
         self.num_workers = num_workers
         self.chunk_size = chunk_size
         self._num_entries = None
+        self._packed = None
         # foldcomp segfaults on single-residue entries, so those are always skipped
         self.min_length = max(min_length, 2)
         root = f"data/{db_name}"
@@ -144,6 +145,12 @@ class FoldCompDataset(Dataset):
 
     def get(self, idx: int) -> Any:
         """Get a single datapoint from the dataset."""
+        if self._packed is None:  # opened here, in the loader worker, on first use
+            self._packed = self._open_packed()
+        if self._packed:
+            offsets, x, pos = self._packed
+            a, b = offsets[idx], offsets[idx + 1]
+            return Data(x=torch.from_numpy(x[a:b].astype(np.int64)), pos=torch.from_numpy(np.array(pos[a:b])))
         filename = self._chunk_name(idx // self.chunk_size * self.chunk_size)
         with h5py.File(filename, "r") as h5py_file:
             group = h5py_file[f"data_{idx}"]
@@ -158,6 +165,13 @@ class FoldCompDataset(Dataset):
                     data[k] = v
             data = Data.from_dict(data)
             return data
+
+    def _open_packed(self):
+        """(offsets, residue types, coordinates) memory maps written by scripts/pack_data.py, or False without them."""
+        path = f"{self.processed_dir}/packed"
+        if not os.path.exists(f"{path}/offsets.npy"):
+            return False
+        return tuple(np.load(f"{path}/{name}.npy", mmap_mode="r") for name in ("offsets", "x", "pos"))
 
     def len(self):
         """Number of entries, read once: PyG asks on every item access of an unindexed dataset."""

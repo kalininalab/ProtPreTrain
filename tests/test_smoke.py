@@ -4,6 +4,7 @@ from pathlib import Path
 
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
+import numpy as np
 import pytest
 import torch
 from torch_geometric.data import Batch, Data
@@ -1298,3 +1299,19 @@ def test_short_entries_are_skipped_without_decompressing(tmp_path, monkeypatch):
     (tmp_path / "processed" / "data").mkdir(parents=True)
     ds.process_chunk(0, 4)
     assert ds.lengths().tolist() == [0, 20, 0, 30]
+
+
+def test_packed_dataset_matches_chunks(tmp_path):
+    """get() reads the same structure from scripts/pack_data.py's arrays as from the HDF5 chunks."""
+    from step.data.datasets import FoldCompDataset
+
+    ds = FoldCompDataset.__new__(FoldCompDataset)
+    ds.root, ds.pre_transform, ds._packed = str(tmp_path), None, None
+    packed = Path(ds.processed_dir) / "packed"
+    packed.mkdir(parents=True)
+    np.save(packed / "x.npy", np.array([1, 2, 20, 4, 5], dtype=np.uint8))
+    np.save(packed / "pos.npy", np.arange(15, dtype=np.float32).reshape(5, 3))
+    np.save(packed / "offsets.npy", np.array([0, 2, 2, 5]))
+    data = ds.get(2)
+    assert data.x.dtype == torch.long and data.x.tolist() == [20, 4, 5]
+    assert data.pos.dtype == torch.float32 and data.pos[0].tolist() == [6.0, 7.0, 8.0]

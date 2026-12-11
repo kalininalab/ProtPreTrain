@@ -109,21 +109,24 @@ class PairBiasTransformer(torch.nn.Module):
         self.blocks = torch.nn.ModuleList([Block(dim, heads, dropout, scale) for _ in range(num_layers)])
         self.norm = torch.nn.LayerNorm(dim)
 
-    def pair_bias(self, pos: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    def pair_bias(self, pos: torch.Tensor, valid: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
         """(B, heads, length, length) bias for the (B, length) token layout [registers, residues, padding]."""
         batch, length = valid.shape
         residues = pos.size(1)
         num_registers = self.registers.size(0)
-        dist = torch.cdist(pos, pos, compute_mode="donot_use_mm_for_euclid_dist")
+        # the matrix-product form is several times faster on GPU; precise enough for centred coordinates in fp32
+        with torch.autocast(pos.device.type, enabled=False):
+            dist = torch.cdist(pos, pos, compute_mode="use_mm_for_euclid_dist")
         index = torch.arange(residues, device=pos.device)
         separation = (index[None, :] - index[:, None]).clamp(-MAX_SEPARATION, MAX_SEPARATION) + MAX_SEPARATION
         pairs = self.dist_bias(torch.bucketize(dist, self.dist_edges)) + self.sep_bias(separation)
 
-        bias = pairs.new_zeros(batch, length, length, self.heads)
+        # one copy, already in the attention's precision and layout (the efficient kernel wants it contiguous)
+        bias = pairs.new_zeros((batch, self.heads, length, length), dtype=dtype)
         end = num_registers + residues
-        bias[:, num_registers:end, num_registers:end] = pairs
+        bias[:, :, num_registers:end, num_registers:end] = pairs.permute(0, 3, 1, 2)
         # padding is only ever masked as a key, so every query row keeps the registers and no row is all -inf
-        return bias.permute(0, 3, 1, 2).masked_fill(~valid[:, None, None, :], float("-inf")).contiguous()
+        return bias.masked_fill_(~valid[:, None, None, :], float("-inf"))
 
     def forward(self, x: torch.Tensor, batch: Data, layers: list | None = None) -> torch.Tensor:
         """(N, dim) node features in, (N, dim) out; ``layers`` collects the input and every block's output."""
@@ -149,10 +152,10 @@ class PairBiasTransformer(torch.nn.Module):
         tokens = x.new_empty(is_residue.size(0), x.size(1))
         tokens[is_residue] = x
         tokens[~is_residue] = self.registers.repeat(graphs, 1).to(x.dtype)
-        bias = self.pair_bias(pos, valid)
-        if torch.is_autocast_enabled(x.device.type):
-            # once here: autocast would otherwise make, and keep for backward, a low-precision copy in every layer
-            bias = bias.to(torch.get_autocast_dtype(x.device.type))
+        # in the autocast precision from the start: autocast would otherwise make, and keep for backward, a
+        # low-precision copy of the bias in every layer
+        dtype = torch.get_autocast_dtype(x.device.type) if torch.is_autocast_enabled(x.device.type) else x.dtype
+        bias = self.pair_bias(pos, valid, dtype)
 
         def residues(h):
             return self.norm(h[is_residue])
