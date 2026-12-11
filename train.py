@@ -79,6 +79,7 @@ parser.add_argument("--max_num_nodes", type=int, default=4096, help="Max num nod
 parser.add_argument("--batch_size", type=int, default=32)
 parser.add_argument("--max_epochs", type=int, default=10)
 parser.add_argument("--max_length", type=int, default=1022, help="Drop structures longer than this (as in ESM)")
+parser.add_argument("--min_length", type=int, default=0, help="Drop structures shorter than this")
 parser.add_argument("--subset", type=int, default=None)
 parser.add_argument("--lr", type=float, default=1e-4)
 parser.add_argument(
@@ -164,6 +165,7 @@ datamodule = FoldCompDataModule(
     num_workers=args.num_workers,
     subset=args.subset,
     max_length=args.max_length,
+    min_length=args.min_length,
     val_size=args.val_size,
 )
 

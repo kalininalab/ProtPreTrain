@@ -25,7 +25,7 @@ from .utils import apply_edits, compute_edits, extract_uniprot_id, foldcomp_ca, 
 @lru_cache(maxsize=None)
 def _open_db(path: str):
     """One foldcomp handle per process: opening reads the whole index, which takes long for tens of millions."""
-    return foldcomp.open(path)
+    return foldcomp.open(path, decompress=False)
 
 
 class FoldCompDataset(Dataset):
@@ -38,12 +38,15 @@ class FoldCompDataset(Dataset):
         pre_transform: Optional[Callable] = None,
         num_workers: int = 16,
         chunk_size: int = 4096,
+        min_length: int = 0,
     ) -> None:
         self.db_name = db_name
         self.pre_transform = pre_transform
         self.num_workers = num_workers
         self.chunk_size = chunk_size
         self._num_entries = None
+        # foldcomp segfaults on single-residue entries, so those are always skipped
+        self.min_length = max(min_length, 2)
         root = f"data/{db_name}"
         os.makedirs(root, exist_ok=True)
         # Concurrent jobs on a fresh database would download and process it simultaneously; one does, the rest wait
@@ -84,7 +87,11 @@ class FoldCompDataset(Dataset):
         data_dict = {}
         db = _open_db(self.raw_paths[0])
         for idx in range(start_num, end_num):
-            name, pdb = db[idx]
+            raw = db[idx]
+            # Residue count from the header ("FCMP" + uint16), so short entries are never decompressed
+            if int.from_bytes(raw[4:6], "little") < self.min_length:
+                continue
+            name, pdb = foldcomp.decompress(raw)
             ps = ProtStructure(pdb)
             data = Data.from_dict(ps.get_graph())
             data.uniprot_id = extract_uniprot_id(name)
@@ -121,10 +128,11 @@ class FoldCompDataset(Dataset):
 
     def _chunk_lengths(self, start_num: int, end_num: int) -> np.ndarray:
         with h5py.File(self._chunk_name(start_num), "r") as h5py_file:
-            return np.array([h5py_file[f"data_{idx}"]["x"].shape[0] for idx in range(start_num, end_num)])
+            names = [f"data_{idx}" for idx in range(start_num, end_num)]
+            return np.array([h5py_file[n]["x"].shape[0] if n in h5py_file else 0 for n in names])
 
     def lengths(self) -> np.ndarray:
-        """Number of residues per structure, read from HDF5 shapes and cached in the processed dir."""
+        """Number of residues per structure (0 for skipped ones), read from HDF5 shapes and cached in the processed dir."""
         path = f"{self.processed_dir}/lengths.npy"
         with FileLock(f"{path}.lock"):
             if not os.path.exists(path):

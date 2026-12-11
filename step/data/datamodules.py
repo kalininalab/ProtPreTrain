@@ -54,8 +54,10 @@ class FoldCompDataModule(LightningDataModule):
         subset: int = None,
         max_length: int = None,
         val_size: int = 0,
+        min_length: int = 0,
     ):
         super().__init__()
+        self.min_length = min_length
         self.db_name = db_name
         self.transforms = list(transforms or [])
         self.pre_transforms = list(pre_transforms or [])
@@ -91,23 +93,22 @@ class FoldCompDataModule(LightningDataModule):
             transform=T.Compose(self.transforms),
             pre_transform=T.Compose(self.pre_transforms),
             num_workers=self.num_workers,
+            min_length=self.min_length,
         )
 
     def prepare_data(self):
         """Process the dataset and cache lengths on a single process, so DDP ranks don't race on first use."""
-        ds = self._dataset()
-        if self.max_length or self.batch_sampling:
-            ds.lengths()
+        self._dataset().lengths()
 
     def setup(self, stage: str = None):
         """Load the individual datasets."""
         self.train = self._dataset()
         # lengths stay aligned with self.train, the batch sampler sizes batches from them
-        keep = np.arange(len(self.train))
-        if self.max_length or self.batch_sampling:
-            self.lengths = self.train.lengths()
-            if self.max_length:
-                keep = np.flatnonzero(self.lengths <= self.max_length)
+        self.lengths = self.train.lengths()
+        # Skipped entries have length 0 and must never be loaded
+        keep = np.flatnonzero(
+            (self.lengths >= max(self.min_length, 1)) & (self.lengths <= (self.max_length or np.inf))
+        )
         keep = keep[: self.subset]
         # The val split is a fixed random draw, independent of the training seed
         keep = np.random.default_rng(0).permutation(keep) if self.val_size else keep

@@ -1216,3 +1216,26 @@ def test_layer_norm_is_the_same_in_train_and_eval():
         train = model.train().encode(batch, model.edge_features(batch))
         eval_ = model.eval().encode(batch, model.edge_features(batch))
     torch.testing.assert_close(train, eval_)
+
+
+def test_short_entries_are_skipped_without_decompressing(tmp_path, monkeypatch):
+    """Entries below min_length (by the header's residue count) must never reach foldcomp, which can segfault."""
+    from step.data import datasets
+
+    def raw(n):
+        return b"FCMP" + n.to_bytes(2, "little")
+
+    def decompress(entry):
+        n = int.from_bytes(entry[4:6], "little")
+        assert n >= 17, "a short entry was decompressed"
+        atom = "ATOM  {i:>5}  CA  ALA A{i:>4}    {x:8.3f}{y:8.3f}{z:8.3f}\n"
+        return "X (P12345)", "".join(atom.format(i=i, x=i * 3.8, y=i % 3, z=i % 5) for i in range(1, n + 1))
+
+    monkeypatch.setattr(datasets, "_open_db", lambda path: [raw(1), raw(20), raw(16), raw(30)])
+    monkeypatch.setattr(datasets.foldcomp, "decompress", decompress)
+    ds = datasets.FoldCompDataset.__new__(datasets.FoldCompDataset)
+    ds.root, ds.db_name, ds.pre_transform, ds.min_length = str(tmp_path), "x", None, 17
+    ds.transform, ds._indices, ds._num_entries, ds.chunk_size, ds.num_workers = None, None, 4, 4, 1
+    (tmp_path / "processed" / "data").mkdir(parents=True)
+    ds.process_chunk(0, 4)
+    assert ds.lengths().tolist() == [0, 20, 0, 30]
