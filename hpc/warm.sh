@@ -6,6 +6,8 @@
 set -euo pipefail
 db="${1:?usage: warm.sh <database name> <command...>}"
 shift
+# without offsets.npy (written last) training silently reads the slow HDF5 chunks
+ls data/"$db"/processed*/packed/offsets.npy > /dev/null
 start=$SECONDS
 cat data/"$db"/processed*/packed/*.npy > /dev/null
 echo "warmed $db in $((SECONDS - start))s"

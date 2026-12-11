@@ -1315,3 +1315,36 @@ def test_packed_dataset_matches_chunks(tmp_path):
     data = ds.get(2)
     assert data.x.dtype == torch.long and data.x.tolist() == [20, 4, 5]
     assert data.pos.dtype == torch.float32 and data.pos[0].tolist() == [6.0, 7.0, 8.0]
+
+
+def test_bucket_batch_sampler():
+    """DDP ranks get disjoint, equally many batches of similar length; each epoch reshuffles."""
+    from step.data.samplers import BucketBatchSampler
+
+    lengths = np.random.default_rng(0).integers(17, 1022, 20_003)
+    shards = []
+    for rank in range(2):
+        sampler = BucketBatchSampler(lengths, 16, pool=20)
+        sampler.rank, sampler.world_size = rank, 2
+        shards.append(list(sampler))
+        assert len(shards[-1]) == len(sampler)
+    batches = np.array(shards[0] + shards[1])
+    assert len(np.unique(batches)) == batches.size == len(lengths) // 32 * 32
+    assert lengths[batches].sum() / (lengths[batches].max(1).sum() * 16) > 0.9
+    sampler.set_epoch(1)
+    assert list(sampler) != shards[1]
+
+
+def test_batch_samplers_reshuffle_under_lightning():
+    """Lightning must reach set_epoch on our batch samplers, or every epoch repeats the same batches."""
+    from lightning.fabric.utilities.data import _set_sampler_epoch
+    from torch.utils.data import DataLoader
+
+    from step.data.samplers import BucketBatchSampler, DynamicBatchSampler
+
+    lengths = np.random.default_rng(0).integers(17, 1022, 500)
+    for sampler in (BucketBatchSampler(lengths, 8), DynamicBatchSampler(lengths, 4000)):
+        loader = DataLoader(range(500), batch_sampler=sampler)
+        first = list(sampler)
+        _set_sampler_epoch(loader, 1)
+        assert sampler.epoch == 1 and list(sampler) != first

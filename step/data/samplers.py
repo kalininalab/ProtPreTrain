@@ -19,6 +19,7 @@ class DynamicBatchSampler(Sampler[List[int]]):
         self.shuffle = shuffle
         self.seed = seed
         self.epoch = 0
+        self.sampler = self  # Lightning calls set_epoch on batch_sampler.sampler, never on the batch sampler itself
         distributed = dist.is_available() and dist.is_initialized()
         self.rank = dist.get_rank() if distributed else 0
         self.world_size = dist.get_world_size() if distributed else 1
@@ -52,3 +53,41 @@ class DynamicBatchSampler(Sampler[List[int]]):
 
     def __len__(self) -> int:
         return len(self._batches())
+
+
+class BucketBatchSampler(Sampler[list[int]]):
+    """Fixed-size batches of similar length, so little of a padded (batch, Lmax) grid is padding.
+
+    Shuffle, sort every pool of ``pool`` global batches by length, cut into batches, shuffle the batches; each rank takes
+    every world_size-th one. The remainder (under one global batch) is dropped. Use with use_distributed_sampler=False.
+    """
+
+    def __init__(self, lengths: np.ndarray, batch_size: int, pool: int = 100, seed: int = 0):
+        self.lengths, self.batch_size, self.pool, self.seed, self.epoch = (
+            np.asarray(lengths),
+            batch_size,
+            pool,
+            seed,
+            0,
+        )
+        distributed = dist.is_available() and dist.is_initialized()
+        self.rank = dist.get_rank() if distributed else 0
+        self.world_size = dist.get_world_size() if distributed else 1
+        self.sampler = self  # as above, so that epochs reshuffle
+
+    def set_epoch(self, epoch: int) -> None:
+        """Reshuffle for a new epoch."""
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return len(self.lengths) // (self.batch_size * self.world_size)
+
+    def __iter__(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        n, size = len(self.lengths), self.batch_size
+        order = rng.permutation(n)
+        pools = np.arange(n) // (size * self.world_size * self.pool)
+        order = order[np.lexsort((self.lengths[order], pools))]
+        batches = order[: len(self) * self.world_size * size].reshape(-1, size)
+        for i in rng.permutation(len(batches))[self.rank :: self.world_size]:
+            yield batches[i].tolist()

@@ -91,6 +91,12 @@ parser.add_argument(
 )
 parser.add_argument("--seed", type=int, default=42)
 parser.add_argument("--batch_sampling", type=str_to_bool, default=False)
+parser.add_argument(
+    "--length_bucketing",
+    type=str_to_bool,
+    default=False,
+    help="Batches of --batch_size structures of similar length: far less padding for --arch transformer",
+)
 parser.add_argument("--max_num_nodes", type=int, default=4096, help="Max num nodes in a dynamic batch")
 parser.add_argument("--batch_size", type=int, default=32)
 parser.add_argument("--max_epochs", type=int, default=10)
@@ -183,6 +189,7 @@ datamodule = FoldCompDataModule(
     max_length=args.max_length,
     min_length=args.min_length,
     val_size=args.val_size,
+    length_bucketing=args.length_bucketing,
 )
 
 model = DenoiseModel(**config)
@@ -229,7 +236,7 @@ trainer = pl.Trainer(
     strategy="auto",
     devices="auto",
     # the dynamic batch sampler shards across ranks itself
-    use_distributed_sampler=not args.batch_sampling,
+    use_distributed_sampler=not (args.batch_sampling or args.length_bucketing),
     num_nodes=args.num_nodes,
     callbacks=callbacks,
     logger=logger,

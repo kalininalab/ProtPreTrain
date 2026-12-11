@@ -24,7 +24,7 @@ from .datasets import (
     HomologyDataset,
     StabilityDataset,
 )
-from .samplers import DynamicBatchSampler
+from .samplers import BucketBatchSampler, DynamicBatchSampler
 from .transforms import SequenceOnly, StructureOnly, graph_transforms
 
 
@@ -55,8 +55,10 @@ class FoldCompDataModule(LightningDataModule):
         max_length: int = None,
         val_size: int = 0,
         min_length: int = 0,
+        length_bucketing: bool = False,
     ):
         super().__init__()
+        self.length_bucketing = length_bucketing
         self.min_length = min_length
         self.db_name = db_name
         self.transforms = list(transforms or [])
@@ -74,6 +76,9 @@ class FoldCompDataModule(LightningDataModule):
     def _get_dataloader(self, ds: Dataset, shuffle: bool = False) -> DataLoader:
         if self.batch_sampling:
             batch_sampler = DynamicBatchSampler(self.lengths, self.max_num_nodes, shuffle=self.shuffle)
+            return DataLoader(ds, batch_sampler=batch_sampler, num_workers=self.num_workers, pin_memory=True)
+        if self.length_bucketing and shuffle:
+            batch_sampler = BucketBatchSampler(self.lengths, self.batch_size)
             return DataLoader(ds, batch_sampler=batch_sampler, num_workers=self.num_workers, pin_memory=True)
         return DataLoader(ds, **self._dl_kwargs(shuffle))
 
@@ -117,7 +122,7 @@ class FoldCompDataModule(LightningDataModule):
         # Not index_select: it holds the indices as a Python list, which every loader worker ends up copying
         self.train = Subset(full, keep)
         self.val = Subset(full, val) if self.val_size else None
-        if self.batch_sampling:
+        if self.batch_sampling or self.length_bucketing:
             self.lengths = self.lengths[keep]
 
     def _dl_kwargs(self, shuffle: bool = False):

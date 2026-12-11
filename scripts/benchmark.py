@@ -136,16 +136,24 @@ _TRANSFORMER = {
     "arch": "transformer",
     "attn_type": "multihead",
     "dataset": "highquality_clust30",
-    "batch_size": 16,
+    "length_bucketing": "true",
     "max_epochs": 4,
     "unmasked_frac": 0.25,
     "gradient_clip_val": 1.0,
     "min_length": 17,
 }
 CONFIGS += [
-    {**_TRANSFORMER, "name": "tf_8m", "hidden_dim": 320, "num_layers": 6, "heads": 20},
-    {**_TRANSFORMER, "name": "tf_35m", "hidden_dim": 480, "num_layers": 12, "heads": 20},
-    {**_TRANSFORMER, "name": "tf_650m", "hidden_dim": 1280, "num_layers": 33, "heads": 20, "grad_checkpoint": "true"},
+    {**_TRANSFORMER, "name": "tf_8m", "hidden_dim": 320, "num_layers": 6, "heads": 20, "batch_size": 128},
+    {**_TRANSFORMER, "name": "tf_35m", "hidden_dim": 480, "num_layers": 12, "heads": 20, "batch_size": 128},
+    {
+        **_TRANSFORMER,
+        "name": "tf_650m",
+        "hidden_dim": 1280,
+        "num_layers": 33,
+        "heads": 20,
+        "batch_size": 48,
+        "grad_checkpoint": "true",
+    },
 ]
 # The random-init probe control reuses this config's checkpoints (architecture + hparams, fresh weights)
 RANDOM_INIT_OF = "+invariant"  # the final cumulative config
