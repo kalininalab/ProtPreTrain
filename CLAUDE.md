@@ -64,7 +64,13 @@ commits below 80% docstring coverage, so new public functions/classes need a doc
     so the graph comes from the noisy coordinates.
   - Downstream datasets bake only `Center`/`NormalizeRotation` into `pre_transform`; the graph is built by
     `graph_transforms` at embedding time from the *checkpoint's* hparams (radius, pe), so processed files never go stale.
-- `--norm`: `batch_norm` (default, what every earlier checkpoint has) or `layer_norm` (per residue, no running
+- `--arch transformer` (train.py default; `step/models/transformer.py`, configs `tf_8m`/`tf_35m`/`tf_650m`):
+  pre-norm exact attention over all residue pairs with QK LayerNorm, SwiGLU, 10 register tokens, and one pair bias per
+  forward pass (binned CA distance + signed sequence separation) shared by all layers. Signed CA torsions are node
+  inputs, so unlike distances alone it tells a structure from its mirror image. No BatchNorm; `--norm`, `--attn_type`
+  and the graph edges don't apply (the radius graph still feeds the noise head). `--arch gps` is the GraphGPS model
+  described below, still the `DenoiseModel` constructor default so old checkpoints load.
+- `--norm` (gps): `batch_norm` (default, what every earlier checkpoint has) or `layer_norm` (per residue, no running
   statistics; config `inv_drop0_ln`).
 - `--pe`: `seq` (default; sinusoidal residue index, computed in-model), `none`, or `rw` — `RandomWalkPE`, a dense
   O(N³·walk_length) CPU transform in the dataloader workers, ~13× slower loading (~65× near 1000 residues).

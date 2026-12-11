@@ -11,6 +11,7 @@ from torch_geometric.utils import scatter
 
 from ..utils import WarmUpCosineLR
 from .downstream import SimpleMLP
+from .transformer import PairBiasTransformer
 
 
 class RedrawProjection:
@@ -79,7 +80,10 @@ class EquivariantNoiseHead(torch.nn.Module):
 
 
 class DenoiseModel(LightningModule):
-    """Uses GraphGPS transformer layers to encode the graph and predict noise and node type.
+    """Encodes a residue graph and predicts coordinate noise and residue type.
+
+    ``arch``: ``gps`` is GraphGPS (local message passing plus global attention); ``transformer`` is
+    ``PairBiasTransformer``, which ignores ``attn_type``, ``norm`` and the graph edges (the noise head still uses them).
 
     Constructor defaults reproduce the original architecture, so older checkpoints load unchanged;
     train.py sets the improved defaults.
@@ -105,6 +109,8 @@ class DenoiseModel(LightningModule):
         scheduler: Literal["cosine", "legacy"] = "legacy",
         warmup_frac: float = 0.05,
         norm: Literal["batch_norm", "layer_norm"] = "batch_norm",
+        arch: Literal["gps", "transformer"] = "gps",
+        grad_checkpoint: bool = False,
         **kwargs,
     ):
         super(DenoiseModel, self).__init__()
@@ -135,7 +141,7 @@ class DenoiseModel(LightningModule):
         if edge_dim > 0:
             self.rbf = DistanceRBF(edge_dim, radius)
         self.convs = torch.nn.ModuleList()
-        for _ in range(num_layers):
+        for _ in range(num_layers if arch == "gps" else 0):
             nn = torch.nn.Sequential(
                 torch.nn.Linear(hidden_dim, hidden_dim),
                 torch.nn.ReLU(),
@@ -153,6 +159,12 @@ class DenoiseModel(LightningModule):
                 norm_kwargs={"mode": "node"} if norm == "layer_norm" else None,
             )
             self.convs.append(conv)
+        if arch == "transformer":
+            self.transformer = PairBiasTransformer(
+                hidden_dim, num_layers, heads, dropout, grad_checkpoint=grad_checkpoint
+            )
+        elif arch != "gps":
+            raise ValueError(f"unknown arch {arch!r}")
         if invariant:
             self.noise_pred = EquivariantNoiseHead(hidden_dim, edge_dim, dropout)
         else:
@@ -162,7 +174,7 @@ class DenoiseModel(LightningModule):
         # predict_step also returns every layer's pooled embedding as ``layer_x`` (finetune.py --layer)
         self.layer_embeddings = False
         self.redraw_projection = RedrawProjection(
-            self.convs, redraw_interval=1000 if attn_type == "performer" else None
+            self.convs, redraw_interval=1000 if attn_type == "performer" and arch == "gps" else None
         )
 
     def edge_features(self, batch: Data) -> torch.Tensor | None:
@@ -175,7 +187,7 @@ class DenoiseModel(LightningModule):
     def encode(self, batch: Data, edge_attr: torch.Tensor | None, layers: list | None = None) -> torch.Tensor:
         """Per-node embeddings from residue types, positional encoding, and (unless invariant) raw coordinates.
 
-        ``layers``, if given, collects the input embedding and the output of every GPS layer (``num_layers + 1``).
+        ``layers``, if given, collects the input embedding and the output of every layer (``num_layers + 1``).
         """
         feats = [self.feat_encode(batch.x)]
         if not self.invariant:
@@ -185,6 +197,8 @@ class DenoiseModel(LightningModule):
         elif self.pe == "seq":
             feats.append(sequence_pe(batch, self.pe_dim))
         x = torch.cat(feats, dim=1)
+        if self.hparams.arch == "transformer":
+            return self.transformer(x, batch, layers)
         if layers is not None:
             layers.append(x)
         for conv in self.convs:

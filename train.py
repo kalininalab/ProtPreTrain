@@ -32,10 +32,26 @@ parser.add_argument("--hidden_dim", type=int, default=512)
 parser.add_argument("--pe_dim", type=int, default=64)
 parser.add_argument("--pos_dim", type=int, default=64)
 parser.add_argument("--num_layers", type=int, default=12)
-parser.add_argument("--attn_type", type=str, default="performer")
+parser.add_argument(
+    "--arch",
+    choices=["transformer", "gps"],
+    default="transformer",
+    help="transformer: all-pairs attention biased by distance and sequence separation; gps: GraphGPS",
+)
+parser.add_argument("--heads", type=int, default=8)
+parser.add_argument("--attn_type", choices=["multihead", "performer"], default="multihead", help="--arch gps only")
+parser.add_argument(
+    "--grad_checkpoint",
+    type=str_to_bool,
+    default=False,
+    help="--arch transformer: recompute each layer in backward to save GPU memory",
+)
 parser.add_argument("--dropout", type=float, default=0.1)
 parser.add_argument(
-    "--norm", choices=["batch_norm", "layer_norm"], default="batch_norm", help="Normalisation in the GPS layers"
+    "--norm",
+    choices=["batch_norm", "layer_norm"],
+    default="batch_norm",
+    help="--arch gps: normalisation in the layers",
 )
 parser.add_argument("--alpha", type=float, default=0.5)
 parser.add_argument("--predict_all", type=str_to_bool, default=False)

@@ -18,6 +18,7 @@ CONFIGS = {
     "legacy_rw": dict(pe="rw"),
     "seq": dict(pe="seq"),
     "invariant": dict(pe="seq", invariant=True, edge_dim=8),
+    "transformer": dict(arch="transformer", pe="seq", invariant=True, edge_dim=8),
 }
 WALK_LENGTH = 8
 
@@ -163,6 +164,63 @@ def test_invariant_model_rotation():
         out_rot = model.forward(rotated)
     assert torch.allclose(out.x, out_rot.x, atol=1e-4)
     assert torch.allclose(out.noise_pred @ q.T, out_rot.noise_pred, atol=1e-4)
+
+
+def make_protein(n: int, seed: int) -> Data:
+    """Random-walk CA trace with radius-graph edges."""
+    g = torch.Generator().manual_seed(seed)
+    pos = (torch.randn(n, 3, generator=g) * 2.2).cumsum(0)
+    edge_index = (torch.cdist(pos, pos) < 10).fill_diagonal_(False).nonzero().T
+    return Data(x=torch.randint(0, 20, (n,), generator=g), pos=pos, edge_index=edge_index)
+
+
+def embed(model: DenoiseModel, *graphs: Data) -> torch.Tensor:
+    """Pooled embedding of the first graph, as finetune.py would compute it in a batch of ``graphs``."""
+    with torch.no_grad():
+        return model.predict_step(Batch.from_data_list([g.clone() for g in graphs]), 0).aggr_x[0]
+
+
+def test_transformer_ignores_batch_neighbours():
+    """A protein's embedding must not depend on what it is padded against (PyG's Performer fails this by 2%)."""
+    model = make_model("transformer").eval()
+    short, long = make_protein(50, 1), make_protein(600, 2)
+    torch.testing.assert_close(embed(model, short), embed(model, short, long), atol=1e-5, rtol=1e-4)
+
+
+def test_transformer_symmetries():
+    """Rotation and translation leave embeddings unchanged; a mirror image must change them."""
+    model = make_model("transformer").eval()
+    protein = make_protein(60, 3)
+    q, _ = torch.linalg.qr(torch.randn(3, 3, generator=torch.Generator().manual_seed(0)))
+    q = q * torch.det(q).sign()  # a proper rotation
+    moved, mirrored = protein.clone(), protein.clone()
+    moved.pos = protein.pos @ q.T + 5.0
+    mirrored.pos = protein.pos * torch.tensor([1.0, 1.0, -1.0])
+    torch.testing.assert_close(embed(model, protein), embed(model, moved), atol=1e-4, rtol=1e-3)
+    assert (embed(model, protein) - embed(model, mirrored)).abs().max() > 1e-3
+
+
+def test_transformer_gradients_and_layers():
+    """Very uneven lengths give finite gradients that reach the pair bias; checkpointing changes nothing."""
+    grads = []
+    for grad_checkpoint in (False, True):
+        model = make_model("transformer", grad_checkpoint=grad_checkpoint, dropout=0.0).train()
+        batch = Batch.from_data_list([make_protein(5, 1), make_protein(300, 2)])
+        batch.noise, batch.orig_x = torch.randn_like(batch.pos), batch.x.clone()
+        batch.mask = torch.arange(batch.num_nodes) % 7 == 0
+        model.training_step(batch, 0).backward()
+        assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
+        assert model.transformer.dist_bias.weight.grad.abs().sum() > 0
+        assert model.transformer.sep_bias.weight.grad.abs().sum() > 0
+        grads.append(model.transformer.blocks[0].qkv.weight.grad)
+    torch.testing.assert_close(*grads)
+
+    model = model.eval()
+    model.layer_embeddings = True
+    with torch.no_grad():
+        out = model.predict_step(Batch.from_data_list([make_protein(30, 1)]), 0)
+    assert out.layer_x.shape == (1, model.hparams.num_layers + 1, model.hparams.hidden_dim)
+    torch.testing.assert_close(out.layer_x[:, -1], out.aggr_x.half())
 
 
 def test_constructor_validation():
@@ -514,7 +572,7 @@ def test_make_head():
         make_head("transformer", 8, 3, 0.0)
 
 
-@pytest.mark.parametrize("config", ["invariant", "legacy_rw"])
+@pytest.mark.parametrize("config", ["invariant", "legacy_rw", "transformer"])
 def test_random_init_control(tmp_path, config):
     """The random-init encoder is seeded on its own, BatchNorm-calibrated, and shared by the fit and test stages."""
     ckpt = save_toy_checkpoint(tmp_path / "toy.ckpt", config)
@@ -530,7 +588,8 @@ def test_random_init_control(tmp_path, config):
     weight = next(k for k in pretrained if k.endswith("weight") and pretrained[k].dim() == 2)
     assert not torch.equal(a[weight], pretrained[weight])
     bns = [m for m in dms[0].model.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
-    assert bns and all(not torch.allclose(bn.running_var, torch.ones_like(bn.running_var)) for bn in bns)
+    assert bool(bns) == (config != "transformer")  # no BatchNorm there: calibration is a no-op, not a crash
+    assert all(not torch.allclose(bn.running_var, torch.ones_like(bn.running_var)) for bn in bns)
     assert all(bn.num_batches_tracked == 2 and bn.momentum == 0.1 and not bn.training for bn in bns)
     model = dms[0].model
     dms[0].setup("test")

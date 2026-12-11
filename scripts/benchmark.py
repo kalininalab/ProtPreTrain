@@ -77,6 +77,8 @@ PRESETS = {
 PRESETS["full"] = {k: v for k, v in PRESETS["scale"].items() if k != "subset"} | {"max_epochs": 10}
 
 LEGACY = {
+    "arch": "gps",
+    "attn_type": "performer",
     "pe": "rw",
     "dropout": 0.5,
     "scheduler": "legacy",
@@ -127,23 +129,24 @@ CONFIGS.append(
 )
 # inv_drop0 with per-residue LayerNorm: BatchNorm's stored statistics blow up on inputs unlike training's
 CONFIGS.append({**next(c for c in CONFIGS if c["name"] == "inv_drop0"), "name": "inv_drop0_ln", "norm": "layer_norm"})
-# ESM-2 650M's shape (33 x 1280; 417M parameters with these layers), pretrained on ESMAtlas (37M MGnify structures)
-CONFIGS.append(
-    {
-        **next(c for c in CONFIGS if c["name"] == "inv_drop0"),
-        "name": "inv_drop0_400m",
-        "hidden_dim": 1280,
-        "num_layers": 33,
-    }
-    | {
-        "batch_size": 16,
-        "dataset": "highquality_clust30",
-        "max_epochs": 4,
-        "unmasked_frac": 0.25,
-        "gradient_clip_val": 1.0,
-        "min_length": 17,
-    }
-)
+# The pair-biased transformer (step/models/transformer.py) at three sizes, from scratch on ESMAtlas (37M MGnify
+# structures), with the layers, width and heads of ESM-2's 6, 12 and 33-layer models
+_TRANSFORMER = {
+    **next(c for c in CONFIGS if c["name"] == "inv_drop0"),
+    "arch": "transformer",
+    "attn_type": "multihead",
+    "dataset": "highquality_clust30",
+    "batch_size": 16,
+    "max_epochs": 4,
+    "unmasked_frac": 0.25,
+    "gradient_clip_val": 1.0,
+    "min_length": 17,
+}
+CONFIGS += [
+    {**_TRANSFORMER, "name": "tf_8m", "hidden_dim": 320, "num_layers": 6, "heads": 20},
+    {**_TRANSFORMER, "name": "tf_35m", "hidden_dim": 480, "num_layers": 12, "heads": 20},
+    {**_TRANSFORMER, "name": "tf_650m", "hidden_dim": 1280, "num_layers": 33, "heads": 20, "grad_checkpoint": "true"},
+]
 # The random-init probe control reuses this config's checkpoints (architecture + hparams, fresh weights)
 RANDOM_INIT_OF = "+invariant"  # the final cumulative config
 
