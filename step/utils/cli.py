@@ -54,3 +54,20 @@ def resolve_keep_steps(tokens: list, total: int) -> list:
         else:
             steps.add(int(token))
     return sorted(s for s in steps if 0 <= s <= total)
+
+
+def device_batch(batch_80gb: int, global_batch: int, world_size: int, gpu_gib: float, num_params: int) -> tuple:
+    """(per-GPU batch, accumulated batches) whose product with ``world_size`` is exactly ``global_batch``.
+
+    ``batch_80gb`` is what fits on an 80 GB card (79 GiB usable); it scales with the memory left after weights,
+    gradients, Adam state and DDP buckets (~20 bytes per parameter).
+    """
+    if global_batch % world_size:
+        raise ValueError(f"global batch {global_batch} is not divisible by {world_size} GPUs")
+    share = global_batch // world_size
+    fixed = 20 * num_params / 2**30
+    cap = batch_80gb * (gpu_gib - fixed) / (79 - fixed) * 1.02  # 2% slack for cards reporting a little under nominal
+    fitting = [d for d in range(1, share + 1) if share % d == 0 and d <= cap]
+    if not fitting:
+        raise ValueError(f"a {gpu_gib:.0f} GiB GPU cannot hold even one sample of this model")
+    return fitting[-1], share // fitting[-1]

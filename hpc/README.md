@@ -69,6 +69,10 @@ condor_submit -a 'runfile=hpc/runs/finetune_demo.txt' hpc/gpu.sub         # afte
 pretraining run: `-a 'request_GPUs=4' -a 'request_CPUs=32' -a 'request_memory=128G'`. Defaults are 1 GPU / 8 CPUs /
 32 GB: modest asks match far more slots on this pool. Pass `--num_workers 7` (CPUs - 1) to train.py/finetune.py.
 
+For pretraining on whatever GPU matches, add `--global_batch_size G` to train.py: `--batch_size` is then the per-GPU
+batch on an 80 GB card, scaled down to the GPU's memory, with gradients accumulated so the optimizer batch stays `G`
+(steps, LR schedule and logged hyperparameters don't depend on the hardware).
+
 | Queue file | Submit with | What |
 |---|---|---|
 | `smoke.txt` | gpu.sub | `hpc/smoke.py`: versions, GPU, kernels, foldcomp server reachable |

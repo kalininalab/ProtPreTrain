@@ -111,6 +111,13 @@ parser.add_argument(
     choices=["cosine", "legacy"],
     help="cosine: warmup + one cosine decay over the whole run; legacy: fixed 10k-step warmup, 100k-step cycle",
 )
+parser.add_argument(
+    "--global_batch_size",
+    type=int,
+    default=0,
+    help="Fixed optimizer batch over all GPUs: --batch_size then is the per-GPU batch on an 80 GB card, scaled to the "
+    "GPU's memory, with gradients accumulated up to this size (0: off)",
+)
 parser.add_argument("--gradient_clip_val", type=float, default=0.0, help="Clip the gradient norm; 0 disables")
 parser.add_argument("--warmup_frac", type=float, default=0.05, help="Fraction of total steps spent warming up")
 parser.add_argument("--val_size", type=int, default=0, help="Structures held out for validation losses")
@@ -122,6 +129,8 @@ parser.add_argument("--summary_json", type=str, default=None, help="Write final 
 args = parser.parse_args()
 if args.sequence_only and args.clean_graph:
     parser.error("--sequence_only needs the graph built at load time, so it can't be combined with --clean_graph")
+if args.global_batch_size and args.batch_sampling:
+    parser.error("--global_batch_size sizes fixed batches, so it can't be combined with --batch_sampling")
 
 import json
 import os
@@ -134,7 +143,7 @@ import torch_geometric as pyg
 from step.data import FoldCompDataModule, MaskType, MaskTypeAnkh, MaskTypeBERT, PosNoise
 from step.data.transforms import SequenceOnly, graph_transforms
 from step.models import DenoiseModel
-from step.utils import KeepCheckpoints, mlflow_logger, progress_bar, read_kept
+from step.utils import KeepCheckpoints, device_batch, mlflow_logger, progress_bar, read_kept
 
 # Explicitly specify the process group backend if you choose to
 
@@ -177,12 +186,26 @@ if args.clean_graph:
 else:
     transforms += graph
 
+model = DenoiseModel(**config)
+# Locals, not args: the logged hparams must not depend on the GPU, or a resume on other hardware is refused
+batch_size, accumulate = args.batch_size, 1
+if args.global_batch_size:
+    gpus = range(torch.cuda.device_count())
+    batch_size, accumulate = device_batch(
+        args.batch_size,
+        args.global_batch_size,
+        len(gpus) * args.num_nodes,
+        min(torch.cuda.get_device_properties(i).total_memory for i in gpus) / 2**30,
+        sum(p.numel() for p in model.parameters() if not isinstance(p, torch.nn.parameter.UninitializedParameter)),
+    )
+    print(f"batch: {batch_size} per GPU x {len(gpus) * args.num_nodes} GPUs x {accumulate} accumulated")
+
 datamodule = FoldCompDataModule(
     db_name=args.dataset,
     pre_transforms=pre_transforms,
     transforms=transforms,
     batch_sampling=args.batch_sampling,
-    batch_size=args.batch_size,
+    batch_size=batch_size,
     max_num_nodes=args.max_num_nodes,
     num_workers=args.num_workers,
     subset=args.subset,
@@ -192,7 +215,6 @@ datamodule = FoldCompDataModule(
     length_bucketing=args.length_bucketing,
 )
 
-model = DenoiseModel(**config)
 # Best checkpoint by held-out loss when there is a val split (train loss can't show overfitting), saved after each
 # validation; otherwise by train loss at epoch end
 checkpoint = pl.callbacks.ModelCheckpoint(
@@ -226,11 +248,12 @@ callbacks = [
 ]
 if args.keep_ckpt_steps:
     # Pretraining-dynamics study: probe these checkpoints downstream (scripts/benchmark.py dynamics)
-    callbacks.append(KeepCheckpoints(ckpt_dir, args.keep_ckpt_steps, window=args.keep_ckpt_window))
+    callbacks.append(KeepCheckpoints(ckpt_dir, args.keep_ckpt_steps, window=args.keep_ckpt_window * accumulate))
 trainer = pl.Trainer(
     accelerator="auto",
     max_epochs=args.max_epochs,
     gradient_clip_val=args.gradient_clip_val or None,
+    accumulate_grad_batches=accumulate,
     # CPUs without native bf16 run bf16 autocast several times slower than fp32
     precision="bf16-mixed" if torch.cuda.is_available() else "32-true",
     strategy="auto",

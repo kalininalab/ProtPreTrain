@@ -10,6 +10,7 @@ import torch
 from torch_geometric.data import Batch, Data
 
 from step.models import DenoiseModel
+from step.utils import device_batch
 
 SNAPSHOT = Path(__file__).parent / "snapshots" / "baseline.pt"
 
@@ -1362,3 +1363,19 @@ def test_cell_batch_sampler_bounds_padded_grid():
     assert all(len(b) * lengths[b].max() ** 2 <= 2**26 for b in batches)
     assert [10] in batches or any(10 in b and len(b) * 2000**2 <= 2**26 for b in batches)
     assert len(list(CellBatchSampler(lengths, 256, 2**40))) == 1  # unbounded budget: one batch (control)
+
+
+def test_device_batch():
+    """The optimizer batch is the same on every GPU size and count; a GPU too small for the model fails loudly."""
+    for args, expected in [
+        ((128, 512, 8, 39.4, 35e6), (64, 1)),
+        ((128, 512, 4, 39.4, 35e6), (64, 2)),
+        ((128, 512, 4, 79.2, 35e6), (128, 1)),
+        ((48, 192, 4, 79.2, 650e6), (48, 1)),
+        ((48, 192, 8, 39.4, 650e6), (12, 2)),
+    ]:
+        assert device_batch(*args) == expected, args
+    with pytest.raises(ValueError):
+        device_batch(48, 192, 8, 11.0, 650e6)
+    with pytest.raises(ValueError):
+        device_batch(128, 512, 3, 79.2, 35e6)
