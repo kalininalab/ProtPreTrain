@@ -91,3 +91,28 @@ class BucketBatchSampler(Sampler[list[int]]):
         batches = order[: len(self) * self.world_size * size].reshape(-1, size)
         for i in rng.permutation(len(batches))[self.rank :: self.world_size]:
             yield batches[i].tolist()
+
+
+class CellBatchSampler(Sampler[list[int]]):
+    """Consecutive batches of at most ``batch_size`` samples whose padded grid ``len * max_length**2`` fits ``max_cells``.
+
+    Keeps the dataset order (embeddings stay aligned with their split) while bounding the memory of all-pairs attention
+    biases, which a fixed batch of 256 with one long protein does not. A sample over the budget gets a batch of its own.
+    """
+
+    def __init__(self, lengths: np.ndarray, batch_size: int, max_cells: int):
+        self.batches, batch, longest = [], [], 0
+        for i, size in enumerate(np.asarray(lengths).tolist()):
+            if batch and (len(batch) == batch_size or (len(batch) + 1) * max(longest, size) ** 2 > max_cells):
+                self.batches.append(batch)
+                batch, longest = [], 0
+            batch.append(i)
+            longest = max(longest, size)
+        if batch:
+            self.batches.append(batch)
+
+    def __iter__(self) -> Iterator[list[int]]:
+        return iter(self.batches)
+
+    def __len__(self) -> int:
+        return len(self.batches)

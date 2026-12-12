@@ -1348,3 +1348,17 @@ def test_batch_samplers_reshuffle_under_lightning():
         first = list(sampler)
         _set_sampler_epoch(loader, 1)
         assert sampler.epoch == 1 and list(sampler) != first
+
+
+def test_cell_batch_sampler_bounds_padded_grid():
+    """One long protein must not drag a full batch with it; order is kept and every sample appears once."""
+    import numpy as np
+
+    from step.data.samplers import CellBatchSampler
+
+    lengths = np.array([100] * 10 + [2000] + [100] * 10)
+    batches = list(CellBatchSampler(lengths, batch_size=256, max_cells=2**26))
+    assert [i for b in batches for i in b] == list(range(21))
+    assert all(len(b) * lengths[b].max() ** 2 <= 2**26 for b in batches)
+    assert [10] in batches or any(10 in b and len(b) * 2000**2 <= 2**26 for b in batches)
+    assert len(list(CellBatchSampler(lengths, 256, 2**40))) == 1  # unbounded budget: one batch (control)

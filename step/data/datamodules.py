@@ -24,8 +24,10 @@ from .datasets import (
     HomologyDataset,
     StabilityDataset,
 )
-from .samplers import BucketBatchSampler, DynamicBatchSampler
+from .samplers import BucketBatchSampler, CellBatchSampler, DynamicBatchSampler
 from .transforms import SequenceOnly, StructureOnly, graph_transforms
+
+EMBED_MAX_CELLS = 2**26  # padded residue pairs per embedding batch; ~40 GB-safe for 20 heads without gradients
 
 
 def hf_embed(pipe, seq: str) -> torch.Tensor:
@@ -452,7 +454,19 @@ class DownstreamDataModule(LightningDataModule):
         )
         self.model.layer_embeddings = self.layer is not None
         for split in splits:
-            dl = self._get_dataloader(getattr(self, split))
+            ds = getattr(self, split)
+            if self.model.hparams.get("arch") == "transformer":
+                # all-pairs attention bias is (batch, heads, L, L): bound it instead of padding 256 proteins to the longest
+                lengths = (
+                    ds.slices["pos"].diff().numpy() if hasattr(ds, "slices") else np.array([d.num_nodes for d in ds])
+                )
+                dl = DataLoader(
+                    ds,
+                    batch_sampler=CellBatchSampler(lengths, self.batch_size, EMBED_MAX_CELLS),
+                    num_workers=self.num_workers,
+                )
+            else:
+                dl = self._get_dataloader(ds)
             result = trainer.predict(self.model, dataloaders=dl)
             data_list = []
             for batch in result:
