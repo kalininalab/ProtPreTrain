@@ -184,6 +184,25 @@ python3 scripts/benchmark.py --out /home/s8ilsena/step/full dynamics probe --con
   job); restarting the watcher is safe. `watch.<cluster>.out` in `runlogs/` logs each round.
 - Probe stores sit next to their jsons (`probes/step_<N>/<stem>.mlflow.db`), one per probe.
 
+## Accounting groups
+
+The account is mapped to two groups (checked 2026-12-13). Each has its own quota of 544, and unused quota is not
+shared between them. A job counts as 24 × GPUs + CPUs (8 GPUs + 64 CPUs = 256, 1 GPU + 8 CPUs = 32).
+
+| Group | How to use it |
+|---|---|
+| `chair_kalinina.general` | the default |
+| `chair_kalinina.long_running` | `condor_submit -a 'accounting_group=chair_kalinina.long_running' -a 'runfile=...' hpc/gpu.sub` |
+
+- Idle jobs with `submitter limit exceeded` in `condor_q -better-analyze` mean the group's quota is full: submit to
+  the other one. Usage per group: `condor_userprio -allusers -all | grep -E '^chair_kalinina|s8ilsena'`.
+- Despite the name, no runtime or preemption rule specific to `long_running` was found in the readable scheduler
+  config (the cluster wiki could not be read).
+- The quotas are shared with the rest of the chair.
+- A queued job's group cannot be changed: remove it and submit it again. The probe watcher (`hpc/watch.sub`) submits
+  to the default group.
+- Not yet tried: nothing had been submitted to `long_running` from this account when this was written.
+
 ## Restarts
 
 Pretraining queued through these files uses `--ckpt_dir <run>/checkpoints --resume auto`: `last.ckpt` is refreshed at
