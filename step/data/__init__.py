@@ -5,6 +5,7 @@ from .datamodules import (
     FluorescenceDataModule,
     FoldCompDataModule,
     HomologyDataModule,
+    MeltomeDataModule,
     StabilityDataModule,
 )
 from .datasets import (
@@ -14,6 +15,7 @@ from .datasets import (
     FluorescenceDataset,
     FoldCompDataset,
     HomologyDataset,
+    MeltomeDataset,
     StabilityDataset,
 )
 from .transforms import MaskType, MaskTypeAnkh, MaskTypeBERT, PosNoise, RandomWalkPE

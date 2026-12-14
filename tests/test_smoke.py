@@ -486,6 +486,71 @@ def test_deeploc_missing_raw_files(tmp_path, monkeypatch):
         DeepLocDataset("train")
 
 
+def test_meltome_dataset(tmp_path, monkeypatch):
+    """MeltomeDataset builds one regression graph per json record from CA coordinates stored in one HDF5 file."""
+    import json
+
+    import h5py
+    import numpy as np
+
+    from step.data.datasets import MeltomeDataset
+
+    raw = tmp_path / "meltome" / "raw"
+    raw.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    seqs = {"P1": "MKVLA", "P2": "GGSAC", "P3": "WYHEND", "P4": "MM"}
+    coords = {acc: rng.normal(size=(len(seq), 3)).astype(np.float32) for acc, seq in seqs.items()}
+    with h5py.File(raw / "meltome_structures.h5", "w") as h5:
+        for acc, ca in coords.items():
+            h5.create_dataset(acc, data=ca)
+    split_accs = {"train": ["P1", "P2"], "valid": ["P3"], "test": ["P4"]}
+    for split, ids in split_accs.items():
+        records = [dict(id=a, y=40.0 + 3.5 * i, sequence=seqs[a]) for i, a in enumerate(ids)]
+        (raw / f"meltome_{split}.json").write_text(json.dumps(records))
+
+    monkeypatch.setattr(MeltomeDataset, "root", str(tmp_path / "meltome"))
+    for split, name in (("train", "train"), ("val", "valid"), ("test", "test")):
+        ds = MeltomeDataset(split)
+        assert len(ds) == len(split_accs[name])
+        for i, graph in enumerate(ds):
+            acc = split_accs[name][i]
+            assert graph.id == acc and graph.seq == seqs[acc] and graph.num_nodes == len(seqs[acc])
+            assert graph.y.dtype == torch.float32 and abs(float(graph.y) - (40.0 + 3.5 * i)) < 1e-5
+            assert graph.x.dtype == torch.long and torch.allclose(graph.pos, torch.from_numpy(coords[acc]))
+
+
+def test_meltome_missing_raw_files(tmp_path, monkeypatch):
+    """Meltome's error points at its build script."""
+    from step.data.datasets import MeltomeDataset
+
+    monkeypatch.setattr(MeltomeDataset, "root", str(tmp_path / "meltome"))
+    with pytest.raises(FileNotFoundError, match="scripts/build_meltome.py"):
+        MeltomeDataset("train")
+
+
+def test_meltome_collapse(monkeypatch):
+    """Repeated measurements of one sequence become one row (mean Tm); validation only if all its rows are."""
+    import pandas as pd
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))  # it imports build_deeploc
+    build = _load_script("build_meltome")
+    flip = pd.DataFrame(
+        {
+            "sequence": ["AAA", "AAA", "CCC", "CCC", "DDD"],
+            "target": [40.0, 50.0, 41.0, 43.0, 60.0],
+            "set": ["train", "train", "train", "train", "test"],
+            "validation": [True, True, True, False, None],
+        }
+    )
+    rows = build.collapse(flip).set_index("sequence")
+    assert rows.loc["AAA", "y"] == 45.0 and rows.loc["AAA", "split"] == "valid"
+    assert rows.loc["CCC", "y"] == 42.0 and rows.loc["CCC", "split"] == "train"
+    assert rows.loc["DDD", "split"] == "test"
+    flip.loc[4, "sequence"] = "AAA"  # a sequence in both train and test must fail loudly
+    with pytest.raises(AssertionError):
+        build.collapse(flip)
+
+
 def test_deeploc_split_matching():
     """PEER records are matched to DeepLoc entries by sequence, through PEER's truncation of long sequences."""
     import importlib.util

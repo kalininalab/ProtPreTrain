@@ -413,6 +413,47 @@ class DeepLocDataset(DownstreamDataset):
         return data_list
 
 
+class MeltomeDataset(DownstreamDataset):
+    """Melting temperature (deg C) of natural proteins, Meltome Atlas as packaged by FLIP ("mixed" split).
+
+    Data: Jarzab et al., "Meltome atlas - thermal proteome stability across the tree of life", Nat Methods 17:495
+    (2020); split: FLIP (Dallago et al., NeurIPS 2021 Datasets and Benchmarks), 20% sequence identity clusters.
+    ``scripts/build_meltome.py`` makes the raw files: one json of records (``id`` UniProt accession, ``y``,
+    ``sequence``) per split and ``meltome_structures.h5`` mapping each accession to its AlphaFold CA coordinates.
+    Graphs carry ``pos``, ``x``, ``y``, ``seq`` and ``id``.
+    """
+
+    root = "data/meltome"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return ["meltome_train.json", "meltome_valid.json", "meltome_test.json", "meltome_structures.h5"]
+
+    def download(self):
+        """Raw files are built by a script, from public sources."""
+        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
+        raise FileNotFoundError(
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
+            "Build them with `python scripts/build_meltome.py` (downloads FLIP's split and ~24k AlphaFold models)."
+        )
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        data_list = []
+        with h5py.File(self.raw_paths[3], "r") as h5:
+            for row in tqdm(df.itertuples(), total=len(df)):
+                data_list.append(
+                    Data(
+                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                        pos=torch.from_numpy(h5[row.id][()]),
+                        y=torch.tensor(row.y, dtype=torch.float32),
+                        seq=row.sequence,
+                        id=row.id,
+                    )
+                )
+        return data_list
+
+
 class EnzymeClassDataset(DownstreamDataset):
     """Top-level enzyme class (EC 1-7) of experimental PDB chains: ProteinShake's EnzymeCommissionDataset.
 

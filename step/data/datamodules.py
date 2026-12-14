@@ -22,6 +22,7 @@ from .datasets import (
     FluorescenceDataset,
     FoldCompDataset,
     HomologyDataset,
+    MeltomeDataset,
     StabilityDataset,
 )
 from .samplers import BucketBatchSampler, CellBatchSampler, DynamicBatchSampler
@@ -559,6 +560,12 @@ class DeepLocDataModule(DownstreamDataModule):
     """Predict subcellular localization (10 classes)."""
 
     dataset_class = DeepLocDataset
+
+
+class MeltomeDataModule(DownstreamDataModule):
+    """Predict melting temperature."""
+
+    dataset_class = MeltomeDataset
 
 
 class EnzymeClassDataModule(DownstreamDataModule):
