@@ -741,6 +741,39 @@ def test_keep_checkpoints(tmp_path):
     assert keep.saved >= {0, 3, 4, 6, 7}
 
 
+def test_keep_checkpoints_window_under_accumulation(tmp_path):
+    """The train-loss window holds the module's losses, not Lightning's accumulation-divided ones."""
+    import lightning.pytorch as pl
+    from torch_geometric.loader import DataLoader
+
+    from step.utils import KeepCheckpoints
+
+    model, losses = make_model("invariant"), []
+    step = model.training_step
+
+    def record(*args, **kwargs):
+        loss = step(*args, **kwargs)
+        losses.append(loss.item())
+        return loss
+
+    model.training_step = record
+    keep = KeepCheckpoints(str(tmp_path), [], window=4)
+    trainer = pl.Trainer(
+        accelerator="cpu",
+        max_steps=2,
+        accumulate_grad_batches=2,
+        callbacks=[keep],
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        default_root_dir=tmp_path,
+    )
+    data = [make_graph(n, seed) for seed, n in enumerate((20, 13, 17, 9, 11, 15, 8, 12))]
+    trainer.fit(model, DataLoader(data, batch_size=2))
+    assert list(keep.window) == pytest.approx(losses, rel=1e-5)
+
+
 def _load_benchmark():
     spec = importlib.util.spec_from_file_location("benchmark", Path(__file__).parents[1] / "scripts" / "benchmark.py")
     module = importlib.util.module_from_spec(spec)

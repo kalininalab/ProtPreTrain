@@ -71,7 +71,8 @@ class KeepCheckpoints(pl.Callback):
         """Track the training loss and keep a checkpoint when the step is on the schedule."""
         loss = outputs["loss"] if isinstance(outputs, dict) else outputs
         if loss is not None:
-            self.window.append(float(loss.detach()))
+            # Lightning hands the hook the loss divided by the number of accumulated batches
+            self.window.append(float(loss.detach()) * trainer.accumulate_grad_batches)
         if trainer.global_step in self.steps and trainer.global_step not in self.saved:
             self._keep(trainer, pl_module)
 
