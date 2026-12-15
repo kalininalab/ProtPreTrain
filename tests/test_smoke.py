@@ -568,6 +568,35 @@ def test_meltome_read_dataset(monkeypatch):
         build.read_dataset(paper.assign(sequence=["AAA", "GGG"]), hf)
 
 
+def test_paper_probe():
+    """paper_probe recovers a linear signal (high Pearson / MCC) and scores noise near zero, on val and test."""
+    import numpy as np
+
+    build = _load_script("paper_probe")
+    rng = np.random.default_rng(0)
+
+    def split(n, signal=True):
+        x = rng.normal(size=(n, 8)).astype(np.float32)
+        return x, (x[:, 0] if signal else rng.normal(size=n)).astype(np.float32)
+
+    res = build.probe(split(500), split(200), split(200), "regression")
+    assert res["val/pearson"] > 0.95 and res["test/pearson"] > 0.95 and res["metric"] == "pearson"
+    assert abs(build.probe(split(500, False), split(200, False), split(200, False), "regression")["val/pearson"]) < 0.3
+
+    def classes(n, signal=True):
+        x, y = split(n)
+        return x, (y > 0).astype(int) if signal else rng.integers(0, 2, n)
+
+    res = build.probe(classes(500), classes(200), classes(200), "classification")
+    assert res["val/mcc"] > 0.8 and res["metric"] == "mcc"
+    assert (
+        abs(build.probe(classes(500, False), classes(200, False), classes(200, False), "classification")["val/mcc"])
+        < 0.3
+    )
+    with pytest.raises(ValueError):
+        build.probe(split(5), split(5), split(5), "ranking")
+
+
 def test_tsuboyama_dataset(tmp_path, monkeypatch):
     """TsuboyamaDataset gives each variant its wild type's coordinates and its own residue types."""
     import json
