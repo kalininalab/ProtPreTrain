@@ -4,7 +4,8 @@
 
 The paper fits a closed-form linear regressor (regression) or an L2 logistic regressor with balanced class weights
 (classification) to raw, mean-pooled embeddings, and reports Pearson (regression) or Matthews correlation (MCC) on the
-validation split. finetune.py instead trains a head with SGD on z-scored embeddings and reports the test split, so its
+validation split. Multi-label tasks (DeepLoc 2.0's 10 locations) get one balanced logistic regressor per label and the
+mean of the per-label MCCs (0 for a label without positives), as in the paper. finetune.py instead trains a head with SGD on z-scored embeddings and reports the test split, so its
 numbers are not comparable with the paper's. This script reads the per-split ``train.pt``/``val.pt``/``test.pt`` that
 ``finetune.py --embed_cache`` writes (raw embeddings) and writes both splits' metrics, so either can be compared.
 """
@@ -16,8 +17,38 @@ from pathlib import Path
 import numpy as np
 
 
+def multilabel_mcc(y_true, y_pred) -> float:
+    """Mean over labels of the MCC of the 0/1 predictions; a label without positives, or an undefined MCC, counts 0."""
+    from sklearn.metrics import matthews_corrcoef
+
+    mccs = []
+    for i in range(y_true.shape[1]):
+        mccs.append(0.0 if y_true[:, i].sum() == 0 else float(matthews_corrcoef(y_true[:, i], y_pred[:, i])))
+    return float(np.mean(np.nan_to_num(mccs)))
+
+
+class PerLabelLogistic:
+    """One balanced logistic regressor per column of a 0/1 label matrix (a label with one class in train: constant)."""
+
+    def fit(self, x, y):
+        """Fit every label on its own."""
+        from sklearn.linear_model import LogisticRegression
+
+        self.models = [
+            int(col[0])
+            if len(set(col)) == 1
+            else LogisticRegression(class_weight="balanced", max_iter=1000).fit(x, col)
+            for col in y.T
+        ]
+        return self
+
+    def predict(self, x):
+        """(n, labels) 0/1 predictions."""
+        return np.stack([np.full(len(x), m) if isinstance(m, int) else m.predict(x) for m in self.models], axis=1)
+
+
 def probe(train, val, test, task: str) -> dict:
-    """Fit on ``train = (X, y)``; Pearson ('regression') or MCC ('classification') on val and test, as the paper does."""
+    """Fit on ``train = (X, y)``; Pearson ('regression') or MCC ('classification', 'multilabel') on val and test."""
     from sklearn.linear_model import LinearRegression, LogisticRegression
     from sklearn.metrics import matthews_corrcoef
 
@@ -29,8 +60,12 @@ def probe(train, val, test, task: str) -> dict:
         model = LogisticRegression(class_weight="balanced", max_iter=1000).fit(*train)
         score = lambda y, p: float(matthews_corrcoef(y, p))  # noqa: E731
         name = "mcc"
+    elif task == "multilabel":
+        model = PerLabelLogistic().fit(*train)
+        score = multilabel_mcc
+        name = "mcc"
     else:
-        raise ValueError(f"task must be regression or classification, not {task!r}")
+        raise ValueError(f"task must be regression, classification or multilabel, not {task!r}")
     return {
         "task": task,
         "metric": name,
@@ -58,7 +93,7 @@ def main():
     parser.add_argument(
         "--cache", required=True, type=Path, help="--embed_cache directory with train.pt, val.pt, test.pt"
     )
-    parser.add_argument("--task", required=True, choices=["regression", "classification"])
+    parser.add_argument("--task", required=True, choices=["regression", "classification", "multilabel"])
     parser.add_argument("--layer", type=int, default=None, help="GPS layer (needs a cache written with --layer)")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()

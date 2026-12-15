@@ -16,14 +16,19 @@ from tqdm import tqdm
 
 from ..models import DenoiseModel
 from .datasets import (
+    DeepLoc2BinDataset,
+    DeepLoc2Dataset,
     DeepLocDataset,
     DTIDataset,
     EnzymeClassDataset,
     FluorescenceDataset,
     FoldCompDataset,
+    GB1Dataset,
     HomologyDataset,
     MeltomeDataset,
     MeltomeSpeciesDataset,
+    Scope40FoldDataset,
+    Scope40SuperfamilyDataset,
     StabilityDataset,
     TsuboyamaDataset,
 )
@@ -580,6 +585,36 @@ class TsuboyamaDataModule(DownstreamDataModule):
     """Predict the folding stability of a domain variant."""
 
     dataset_class = TsuboyamaDataset
+
+
+class GB1DataModule(DownstreamDataModule):
+    """Predict the fitness of a GB1 variant."""
+
+    dataset_class = GB1Dataset
+
+
+class DeepLoc2DataModule(DownstreamDataModule):
+    """Predict the 10 subcellular locations of a DeepLoc 2.0 protein (multi-label)."""
+
+    dataset_class = DeepLoc2Dataset
+
+
+class DeepLoc2BinDataModule(DownstreamDataModule):
+    """Predict whether a DeepLoc 2.0 protein is membrane-bound."""
+
+    dataset_class = DeepLoc2BinDataset
+
+
+class Scope40FoldDataModule(DownstreamDataModule):
+    """Predict the SCOPe fold of a domain."""
+
+    dataset_class = Scope40FoldDataset
+
+
+class Scope40SuperfamilyDataModule(DownstreamDataModule):
+    """Predict the SCOPe superfamily of a domain."""
+
+    dataset_class = Scope40SuperfamilyDataset
 
 
 class EnzymeClassDataModule(DownstreamDataModule):

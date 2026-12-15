@@ -485,18 +485,19 @@ class TsuboyamaDataset(DownstreamDataset):
     """
 
     root = "data/tsuboyama"
+    name = "tsuboyama"  # raw file prefix and build script
 
     @property
     def raw_file_names(self):
         """Files that have to be present in the raw directory."""
-        return ["tsuboyama_train.json", "tsuboyama_valid.json", "tsuboyama_test.json", "tsuboyama_structures.h5"]
+        return [f"{self.name}_{split}.json" for split in ("train", "valid", "test")] + [f"{self.name}_structures.h5"]
 
     def download(self):
         """Raw files are built by a script, from public sources."""
         missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
         raise FileNotFoundError(
             f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_tsuboyama.py` (downloads PLMSommelier's table and ProteinGym's models)."
+            f"Build them with `python scripts/build_{self.name}.py` (downloads PLMSommelier's table and the structures)."
         )
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
@@ -515,6 +516,123 @@ class TsuboyamaDataset(DownstreamDataset):
                 )
             )
         return data_list
+
+
+class GB1Dataset(TsuboyamaDataset):
+    """Fitness of 149,361 four-site variants of protein G's B1 domain (Olson et al. 2014), PLMSommelier's table and split.
+
+    Raw files are made by ``scripts/build_gb1.py`` and laid out like Tsuboyama's, with the single source ``gb1``.
+    """
+
+    root = "data/gb1"
+    name = "gb1"
+
+
+class DeepLoc2Dataset(DownstreamDataset):
+    """Subcellular localization of DeepLoc 2.0 proteins: ``y`` is the 0/1 vector of 10 locations (multi-label).
+
+    The proteins, labels and split are PLMSommelier's (arXiv:2608.12090). ``scripts/build_deeploc2.py`` makes the raw
+    files: one json of records (``id`` UniProt accession, ``labels``, ``membrane``, ``sequence``) per split and
+    ``deeploc2_structures.h5`` mapping each accession to its AlphaFold CA coordinates.
+    """
+
+    root = "data/deeploc2"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return [f"deeploc2_{split}.json" for split in ("train", "valid", "test")] + ["deeploc2_structures.h5"]
+
+    def download(self):
+        """Raw files are built by a script, from public sources."""
+        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
+        raise FileNotFoundError(
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
+            "Build them with `python scripts/build_deeploc2.py` (downloads PLMSommelier's tables and ~28k AlphaFold models)."
+        )
+
+    def _label(self, row) -> torch.Tensor:
+        return torch.tensor(row.labels, dtype=torch.float32)
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        data_list = []
+        with h5py.File(self.raw_paths[3], "r") as h5:
+            for row in tqdm(df.itertuples(), total=len(df)):
+                data_list.append(
+                    Data(
+                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                        pos=torch.from_numpy(h5[row.id][()]),
+                        y=self._label(row),
+                        seq=row.sequence,
+                        id=row.id,
+                    )
+                )
+        return data_list
+
+
+class DeepLoc2BinDataset(DeepLoc2Dataset):
+    """Membrane-bound (1) or soluble (0) protein; the same proteins and split as DeepLoc2Dataset."""
+
+    root = "data/deeploc2_bin"
+
+    @property
+    def raw_dir(self) -> str:
+        """The raw files are DeepLoc2Dataset's, not a second copy."""
+        return os.path.join(DeepLoc2Dataset.root, "raw")
+
+    def _label(self, row) -> torch.Tensor:
+        return torch.tensor(int(row.membrane))
+
+
+class Scope40FoldDataset(DownstreamDataset):
+    """SCOPe 2.08 fold (1257 classes) of an ASTRAL 40% domain; PLMSommelier's labels and random 80/10/10 split.
+
+    ``scripts/build_scope40.py`` makes the raw files: one json of records (``id`` SCOPe domain id, ``fold``,
+    ``superfamily``, ``sequence``) per split and ``scope40_structures.h5`` with each domain's CA coordinates.
+    """
+
+    root = "data/scope40"
+    label = "fold"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return [f"scope40_{split}.json" for split in ("train", "valid", "test")] + ["scope40_structures.h5"]
+
+    @property
+    def raw_dir(self) -> str:
+        """Both label variants read the fold dataset's raw files."""
+        return os.path.join(Scope40FoldDataset.root, "raw")
+
+    def download(self):
+        """Raw files are built by a script, from public sources."""
+        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
+        raise FileNotFoundError(
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
+            "Build them with `python scripts/build_scope40.py` (downloads PLMSommelier's table and ASTRAL's domains)."
+        )
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        data_list = []
+        with h5py.File(self.raw_paths[3], "r") as h5:
+            for row in tqdm(df.itertuples(), total=len(df)):
+                data_list.append(
+                    Data(
+                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                        pos=torch.from_numpy(h5[row.id][()]),
+                        y=torch.tensor(int(getattr(row, self.label))),
+                        seq=row.sequence,
+                        id=row.id,
+                    )
+                )
+        return data_list
+
+
+class Scope40SuperfamilyDataset(Scope40FoldDataset):
+    """SCOPe 2.08 superfamily (2065 classes) of an ASTRAL 40% domain; the same domains and split as the fold task."""
+
+    root = "data/scope40_superfamily"
+    label = "superfamily"
 
 
 class EnzymeClassDataset(DownstreamDataset):

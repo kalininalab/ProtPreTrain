@@ -6,12 +6,17 @@ import lightning.pytorch as pl
 import torch
 
 from step.data import (
+    DeepLoc2BinDataModule,
+    DeepLoc2DataModule,
     DeepLocDataModule,
     EnzymeClassDataModule,
     FluorescenceDataModule,
+    GB1DataModule,
     HomologyDataModule,
     MeltomeDataModule,
     MeltomeSpeciesDataModule,
+    Scope40FoldDataModule,
+    Scope40SuperfamilyDataModule,
     StabilityDataModule,
     TsuboyamaDataModule,
 )
@@ -37,6 +42,11 @@ parser.add_argument(
         "meltome",
         "meltome_species",
         "tsuboyama",
+        "gb1",
+        "deeploc2",
+        "deeploc2_bin",
+        "scope40_fold",
+        "scope40_superfamily",
         "enzymeclass",
         "dti",
     ],
@@ -98,8 +108,20 @@ parser.add_argument(
     default=None,
     help="checkpoint: probe the pooled output of this GPS layer (0 = input embedding) instead of the last layer",
 )
+parser.add_argument(
+    "--embed_only",
+    action="store_true",
+    help="Only embed the splits into --embed_cache and exit; the paper-protocol datasets (PAPER_ONLY) are used this way, "
+    "with scripts/paper_probe.py",
+)
 parser.add_argument("--summary_json", type=str, default=None, help="Write the test metrics here as JSON")
 config = parser.parse_args()
+# PLMSommelier's tasks have no head here: their metrics come from scripts/paper_probe.py on the embedding cache
+PAPER_ONLY = ["gb1", "deeploc2", "deeploc2_bin", "scope40_fold", "scope40_superfamily"]
+if config.embed_only and not config.embed_cache:
+    parser.error("--embed_only needs --embed_cache")
+if config.dataset in PAPER_ONLY and not config.embed_only:
+    parser.error(f"--dataset {config.dataset} needs --embed_only (then scripts/paper_probe.py)")
 if config.layer is not None and config.model_source != "checkpoint":
     parser.error("--layer needs --model_source checkpoint")
 pl.seed_everything(config.seed)
@@ -108,7 +130,9 @@ logger = mlflow_logger(config.experiment or config.dataset)
 logger.log_hyperparams(vars(config))
 print(config)
 head_kwargs = dict(hidden_dim=config.hidden_dim, dropout=config.dropout, head=config.head)
-if config.dataset == "homology":
+if config.dataset in PAPER_ONLY:
+    model = None
+elif config.dataset == "homology":
     model = HomologyModel(num_classes=1195, **head_kwargs)
 elif config.dataset == "deeploc":
     model = ClassificationModel(num_classes=10, per_class=True, **head_kwargs)
@@ -130,6 +154,11 @@ data = {
     "meltome": MeltomeDataModule,
     "meltome_species": MeltomeSpeciesDataModule,
     "tsuboyama": TsuboyamaDataModule,
+    "gb1": GB1DataModule,
+    "deeploc2": DeepLoc2DataModule,
+    "deeploc2_bin": DeepLoc2BinDataModule,
+    "scope40_fold": Scope40FoldDataModule,
+    "scope40_superfamily": Scope40SuperfamilyDataModule,
     "enzymeclass": EnzymeClassDataModule,
     "dti": DTIDataModule,
 }[config.dataset](
@@ -147,6 +176,10 @@ data = {
     embed_cache=config.embed_cache,
     layer=config.layer,
 )
+if config.embed_only:
+    data.setup()  # fit and test splits, written to --embed_cache
+    print(f"embedded {config.dataset} into {config.embed_cache}")
+    raise SystemExit(0)
 trainer = pl.Trainer(
     accelerator="auto",
     devices="auto",

@@ -593,6 +593,22 @@ def test_paper_probe():
         abs(build.probe(classes(500, False), classes(200, False), classes(200, False), "classification")["val/mcc"])
         < 0.3
     )
+
+    def multilabel(n, signal=True):
+        x, _ = split(n)
+        y = np.stack([x[:, 0] > 0, x[:, 1] > 0, np.zeros(n, bool)], axis=1).astype(int)  # the third label never occurs
+        return x, y if signal else rng.integers(0, 2, y.shape) * np.array([1, 1, 0])
+
+    res = build.probe(multilabel(500), multilabel(200), multilabel(200), "multilabel")
+    assert 0.5 < res["val/mcc"] < 0.7  # two labels near 1, the empty one counted as 0: (1 + 1 + 0) / 3
+    assert (
+        abs(
+            build.probe(multilabel(500, False), multilabel(200, False), multilabel(200, False), "multilabel")[
+                "val/mcc"
+            ]
+        )
+        < 0.2
+    )
     with pytest.raises(ValueError):
         build.probe(split(5), split(5), split(5), "ranking")
 
@@ -631,6 +647,104 @@ def test_tsuboyama_dataset(tmp_path, monkeypatch):
         assert torch.equal(graph.pos, torch.from_numpy(coords[rec["source"]])) and graph.x.shape == (
             len(rec["sequence"]),
         )
+
+
+def _write_raw_fixture(raw, prefix, records, coords):
+    """A raw directory like scripts/rawio.write_raw makes."""
+    import json
+
+    import h5py
+
+    raw.mkdir(parents=True)
+    with h5py.File(raw / f"{prefix}_structures.h5", "w") as h5:
+        for key, ca in coords.items():
+            h5.create_dataset(key, data=ca)
+    for split, recs in records.items():
+        (raw / f"{prefix}_{split}.json").write_text(json.dumps(recs))
+
+
+def test_gb1_deeploc2_scope40_datasets(tmp_path, monkeypatch):
+    """GB1, DeepLoc 2.0 (multi-label and binary) and SCOPe40 (fold and superfamily) graphs carry the right labels."""
+    import numpy as np
+
+    from step.data.datasets import (
+        DeepLoc2BinDataset,
+        DeepLoc2Dataset,
+        GB1Dataset,
+        Scope40FoldDataset,
+        Scope40SuperfamilyDataset,
+    )
+
+    ca = {k: np.arange(3 * n, dtype=np.float32).reshape(n, 3) for k, n in (("gb1", 4), ("P1", 3), ("d1a", 5))}
+    split_names = {"train": "train", "val": "valid", "test": "test"}
+
+    _write_raw_fixture(
+        tmp_path / "gb1" / "raw",
+        "gb1",
+        {s: [dict(id=f"V{s}", source="gb1", mutant="M1K", y=0.5, sequence="KVLA")] for s in split_names.values()},
+        {"gb1": ca["gb1"]},
+    )
+    monkeypatch.setattr(GB1Dataset, "root", str(tmp_path / "gb1"))
+    (g,) = GB1Dataset("val")
+    assert g.id == "Vvalid" and g.seq == "KVLA" and torch.equal(g.pos, torch.from_numpy(ca["gb1"]))
+
+    labels = [1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    _write_raw_fixture(
+        tmp_path / "deeploc2" / "raw",
+        "deeploc2",
+        {s: [dict(id="P1", labels=labels, membrane=1, sequence="MKV")] for s in split_names.values()},
+        {"P1": ca["P1"]},
+    )
+    monkeypatch.setattr(DeepLoc2Dataset, "root", str(tmp_path / "deeploc2"))
+    monkeypatch.setattr(DeepLoc2BinDataset, "root", str(tmp_path / "deeploc2_bin"))
+    (multi,), (binary,) = DeepLoc2Dataset("test"), DeepLoc2BinDataset("test")
+    assert multi.y.tolist() == labels and multi.y.dtype == torch.float32
+    assert int(binary.y) == 1 and binary.y.dtype == torch.long and binary.id == "P1"
+
+    _write_raw_fixture(
+        tmp_path / "scope40" / "raw",
+        "scope40",
+        {s: [dict(id="d1a", fold=7, superfamily=9, sequence="MKVLA")] for s in split_names.values()},
+        {"d1a": ca["d1a"]},
+    )
+    monkeypatch.setattr(Scope40FoldDataset, "root", str(tmp_path / "scope40"))
+    monkeypatch.setattr(Scope40SuperfamilyDataset, "root", str(tmp_path / "scope40_superfamily"))
+    (fold,), (sf,) = Scope40FoldDataset("train"), Scope40SuperfamilyDataset("train")
+    assert (int(fold.y), int(sf.y)) == (7, 9) and fold.y.dtype == torch.long and fold.num_nodes == 5
+
+
+def test_gb1_mutations_and_deeploc2_checks(monkeypatch):
+    """GB1 mutation strings are exact; DeepLoc 2.0's HF table must agree with the paper's row for row."""
+    import pandas as pd
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))
+    gb1 = _load_script("build_gb1")
+    assert gb1.mutations("MVLA", "KVLC") == "M1K:A4C"
+    for bad in ("MVL", "MVLA"):  # a different length; no mutation at all
+        with pytest.raises(AssertionError):
+            gb1.mutations("MVLA", bad)
+
+    dl = _load_script("build_deeploc2")
+    labels = {c: [1, 0] for c in dl.LOCATIONS}
+    paper = pd.DataFrame({"ID": ["a", "b"], "sequence": ["MK", "MV"], **labels, "split": ["train", "val"]})
+    paper_bin = pd.DataFrame({"ID": ["a", "b"], "sequence": ["MK", "MV"], "label": [0, 1], "split": ["train", "val"]})
+    hf = pd.DataFrame(
+        {
+            "ACC": ["P1", "P2"],
+            "Sequence": ["MK", "MV"],
+            "Membrane": [0.0, 1.0],
+            **{c: [1.0, 0.0] for c in dl.LOCATIONS},
+            "split": ["train", "val"],
+        }
+    )
+    df = dl.read_dataset(paper, paper_bin, hf)
+    assert (
+        df.acc.tolist() == ["P1", "P2"] and df.split.tolist() == ["train", "valid"] and df.membrane.tolist() == [0, 1]
+    )
+    with pytest.raises(AssertionError, match="labels differ"):
+        dl.read_dataset(paper, paper_bin, hf.assign(Cytoplasm=[0.0, 1.0]))
+    with pytest.raises(AssertionError, match="splits differ"):
+        dl.read_dataset(paper, paper_bin, hf.assign(split=["train", "test"]))
 
 
 def test_tsuboyama_check_variants(monkeypatch):
