@@ -414,10 +414,10 @@ class DeepLocDataset(DownstreamDataset):
 
 
 class MeltomeDataset(DownstreamDataset):
-    """Melting temperature (deg C) of natural proteins, Meltome Atlas as packaged by FLIP ("mixed" split).
+    """Melting temperature (deg C) of natural proteins, Meltome Atlas, cluster split of ``cradle-bio/meltome_cluster_split``.
 
     Data: Jarzab et al., "Meltome atlas - thermal proteome stability across the tree of life", Nat Methods 17:495
-    (2020); split: FLIP (Dallago et al., NeurIPS 2021 Datasets and Benchmarks), 20% sequence identity clusters.
+    (2020); the split and the data are those PLMSommelier (arXiv:2608.12090) used.
     ``scripts/build_meltome.py`` makes the raw files: one json of records (``id`` UniProt accession, ``y``,
     ``sequence``) per split and ``meltome_structures.h5`` mapping each accession to its AlphaFold CA coordinates.
     Graphs carry ``pos``, ``x``, ``y``, ``seq`` and ``id``.
@@ -435,7 +435,7 @@ class MeltomeDataset(DownstreamDataset):
         missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
         raise FileNotFoundError(
             f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_meltome.py` (downloads FLIP's split and ~24k AlphaFold models)."
+            "Build them with `python scripts/build_meltome.py` (downloads the HF split and ~20k AlphaFold models)."
         )
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:

@@ -1,4 +1,4 @@
-"""Build the Meltome Atlas melting-temperature regression dataset (FLIP "mixed" split) with AlphaFold structures.
+"""Build the Meltome Atlas melting-temperature regression dataset (cluster split) with AlphaFold structures.
 
     python scripts/build_meltome.py
 
@@ -8,14 +8,14 @@ Writes the raw files step.data.MeltomeDataset reads to data/meltome/raw/:
   temperature, deg C) and ``sequence``.
 - ``meltome_structures.h5``: ``id`` -> float32 (N, 3) CA coordinates of its AlphaFold structure.
 
-Source: Jarzab et al., Nat Methods 17:495 (2020), as packaged by FLIP (Dallago et al., NeurIPS 2021 Datasets and
-Benchmarks): ``splits/meltome/splits.zip`` (``mixed_split.csv``, sequence/target/set/validation) and
-``full_dataset_sequences.fasta.zip`` (headers ``<UniProt accession>_<species or cell line>``; the splits carry sequences
-only, so accessions come from matching sequences). Differences from FLIP's table, all deliberate:
+Source: Jarzab et al., Nat Methods 17:495 (2020), as split by the HuggingFace dataset
+``cradle-bio/meltome_cluster_split`` (train/valid/test parquet files; ``seq_id`` is ``<UniProt accession>_<species>``).
+This is the Meltome Atlas PLMSommelier used (arXiv:2608.12090, Table 3: 30,231 proteins), so STEP's numbers are
+comparable with its. The test split has one row per sequence and is not touched, except for proteins without a
+matching AlphaFold model. Differences from the HF table, all deliberate:
 
-- A sequence measured in several runs is one row with the mean Tm (FLIP keeps a row per measurement, and the same
-  sequence then sits in train and validation). It is validation only if all its rows are.
-- Sequences over ``--max_length`` (1022, the pretraining limit) are dropped.
+- A sequence measured several times in train/valid is one row with the mean Tm.
+- All lengths are kept, as in PLMSommelier; ``--max_length N`` drops longer sequences.
 - Structures are the current AlphaFold DB models (v6; v4 files are gone). A protein is kept only if the model's
   sequence equals the measured one: this drops UniProt sequence updates and the fragment-modelled giants.
 """
@@ -23,12 +23,10 @@ only, so accessions come from matching sequences). Differences from FLIP's table
 import argparse
 import collections
 import hashlib
-import io
 import json
 import time
 import urllib.error
 import urllib.request
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -39,27 +37,14 @@ from build_deeploc import download  # same directory: pinned-hash downloader
 
 from step.data.parsers import ProtStructure
 
-FLIP = "https://raw.githubusercontent.com/J-SNACKKB/FLIP/e74069fe09490c6a44a8d7ff8c2811b61f24ec82/splits/meltome/"
-SPLITS_SHA256 = "6da88cb6f699f814054a998e7b2a5c6796a6907de391f50aa156a5b4c1ed7152"
-FASTA_SHA256 = "45b4a9735040add8685e12338d485fada0616f569ef3f3fd2d088b79e23758b0"
+HF = "https://huggingface.co/datasets/cradle-bio/meltome_cluster_split/resolve/12096fd3f70feb8d35cd5b0532e38f359293c28e/data/"
+SHA256 = {
+    "train": "0ccf5723eab5012dfb4b08c0947cfd780542296f583cf4326719b668a9c2391e",
+    "valid": "46d3f65d4469f9dfa629fc81da2bd9f3fea9d926576336a2c8a5692add824b0b",
+    "test": "d61324103eddd497c09a3001c4759a035fe9e49c8b7ce6729b0fb184210eb5fc",
+}
 AFDB = "https://alphafold.ebi.ac.uk/files/AF-{}-F1-model_v6.pdb"
 USER_AGENT = "STEP-build_meltome/1.0 (https://github.com/kalininalab/ProtPreTrain)"
-
-
-def read_fasta_accessions(zip_path: Path) -> dict:
-    """full_dataset_sequences.fasta.zip -> {sequence: sorted accessions}."""
-    out = collections.defaultdict(set)
-    with zipfile.ZipFile(zip_path) as z, z.open("full_dataset_sequences.fasta") as f:
-        acc, buf = None, []
-        for line in io.TextIOWrapper(f):
-            if line.startswith(">"):
-                if acc:
-                    out["".join(buf)].add(acc)
-                acc, buf = line[1:].split()[0].split("_")[0], []
-            else:
-                buf.append(line.strip())
-        out["".join(buf)].add(acc)
-    return {s: sorted(a) for s, a in out.items()}
 
 
 def collapse(df: pd.DataFrame) -> pd.DataFrame:
@@ -106,7 +91,9 @@ def main():
     """Download, match accessions, fetch structures, write raw files."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", default="data/meltome", help="Dataset root; raw files go to <root>/raw")
-    parser.add_argument("--max_length", type=int, default=1022)
+    parser.add_argument(
+        "--max_length", type=int, default=0, help="Drop longer sequences; 0 (default) keeps all, as PLMSommelier did"
+    )
     parser.add_argument(
         "--workers", type=int, default=4, help="Parallel AlphaFold DB requests (more only get HTTP 429)"
     )
@@ -115,19 +102,20 @@ def main():
     raw = root / "raw"
     raw.mkdir(parents=True, exist_ok=True)
 
-    splits_zip = download(FLIP + "splits.zip", root / "download" / "splits.zip", SPLITS_SHA256)
-    fasta_zip = download(
-        FLIP + "full_dataset_sequences.fasta.zip", root / "download" / "full_dataset_sequences.fasta.zip", FASTA_SHA256
-    )
-    with zipfile.ZipFile(splits_zip) as z:
-        flip = pd.read_csv(z.open("splits/mixed_split.csv"))
-    df = collapse(flip)
-    print(f"FLIP mixed: {len(flip)} rows, {len(df)} unique sequences")
-    df = df[df.sequence.str.len() <= args.max_length]
-    print(f"{len(df)} with at most {args.max_length} residues")
+    parts = []
+    for split, sha in SHA256.items():
+        path = download(f"{HF}{split}-00000-of-00001.parquet", root / "download" / f"{split}.parquet", sha)
+        parts.append(pd.read_parquet(path).assign(split=split))
+    hf = pd.concat(parts, ignore_index=True)
+    seq2acc = hf.groupby("sequence")["seq_id"].agg(lambda ids: sorted({i.split("_")[0] for i in ids})).to_dict()
+    hf = hf.assign(validation=hf["split"] == "valid", set=np.where(hf["split"] == "test", "test", "train"))
+    df = collapse(hf)
+    print(f"cluster split: {len(hf)} rows, {len(df)} unique sequences")
+    if args.max_length:
+        df = df[df.sequence.str.len() <= args.max_length]
+        print(f"{len(df)} with at most {args.max_length} residues")
 
-    seq2acc = read_fasta_accessions(fasta_zip)
-    cands = {s: seq2acc[s] for s in df.sequence}  # KeyError would mean the split and the FASTA disagree
+    cands = {s: seq2acc[s] for s in df.sequence}
     accs = sorted({a for v in cands.values() for a in v})
     print(f"{len(accs)} candidate accessions; fetching AlphaFold DB models with {args.workers} workers")
     cache = root / "download" / "af"
