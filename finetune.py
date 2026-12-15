@@ -13,6 +13,7 @@ from step.data import (
     MeltomeDataModule,
     MeltomeSpeciesDataModule,
     StabilityDataModule,
+    TsuboyamaDataModule,
 )
 from step.data.datamodules import DTIDataModule
 from step.models import ClassificationModel, DTIModel, HomologyModel, RegressionModel
@@ -28,7 +29,17 @@ parser.add_argument(
     "--dataset",
     type=str,
     default="fluorescence",
-    choices=["fluorescence", "stability", "homology", "deeploc", "meltome", "meltome_species", "enzymeclass", "dti"],
+    choices=[
+        "fluorescence",
+        "stability",
+        "homology",
+        "deeploc",
+        "meltome",
+        "meltome_species",
+        "tsuboyama",
+        "enzymeclass",
+        "dti",
+    ],
 )
 parser.add_argument("--model_source", type=str, choices=["checkpoint", "huggingface", "ankh", "prostt5"])
 parser.add_argument("--model", type=str, help="Local .ckpt path (checkpoint) or model name")
@@ -118,6 +129,7 @@ data = {
     "deeploc": DeepLocDataModule,
     "meltome": MeltomeDataModule,
     "meltome_species": MeltomeSpeciesDataModule,
+    "tsuboyama": TsuboyamaDataModule,
     "enzymeclass": EnzymeClassDataModule,
     "dti": DTIDataModule,
 }[config.dataset](

@@ -167,6 +167,7 @@ PROBE_METRICS = {
     "stability": {"test/spearman": "stability ρ"},
     "meltome": {"test/spearman": "meltome ρ", "test/pearson": "meltome r"},  # PLMSommelier's table and split
     "meltome_species": {"test/mcc": "meltome species MCC", "test/acc": "meltome species acc"},
+    "tsuboyama": {"test/pearson": "tsuboyama r", "test/spearman": "tsuboyama ρ"},  # PLMSommelier's table and split
     "deeploc": {"test/acc": "deeploc acc"},  # 10-class subcellular localisation
 }
 EXPERIMENT = "step-bench"

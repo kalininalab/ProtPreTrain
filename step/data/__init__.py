@@ -8,6 +8,7 @@ from .datamodules import (
     MeltomeDataModule,
     MeltomeSpeciesDataModule,
     StabilityDataModule,
+    TsuboyamaDataModule,
 )
 from .datasets import (
     DeepLocDataset,
@@ -19,6 +20,7 @@ from .datasets import (
     MeltomeDataset,
     MeltomeSpeciesDataset,
     StabilityDataset,
+    TsuboyamaDataset,
 )
 from .transforms import MaskType, MaskTypeAnkh, MaskTypeBERT, PosNoise, RandomWalkPE
 from .utils import apply_edits, compute_edits

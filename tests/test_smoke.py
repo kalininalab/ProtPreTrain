@@ -568,6 +568,63 @@ def test_meltome_read_dataset(monkeypatch):
         build.read_dataset(paper.assign(sequence=["AAA", "GGG"]), hf)
 
 
+def test_tsuboyama_dataset(tmp_path, monkeypatch):
+    """TsuboyamaDataset gives each variant its wild type's coordinates and its own residue types."""
+    import json
+
+    import h5py
+    import numpy as np
+
+    from step.data.datasets import TsuboyamaDataset
+
+    raw = tmp_path / "tsuboyama" / "raw"
+    raw.mkdir(parents=True)
+    coords = {
+        "A_X": np.arange(12, dtype=np.float32).reshape(4, 3),
+        "B_Y": -np.arange(9, dtype=np.float32).reshape(3, 3),
+    }
+    with h5py.File(raw / "tsuboyama_structures.h5", "w") as h5:
+        for source, ca in coords.items():
+            h5.create_dataset(source, data=ca)
+    recs = {
+        "train": [dict(id="P0", source="A_X", mutant="M1K", y=-1.5, sequence="KVLA")],
+        "valid": [dict(id="P1", source="B_Y", mutant="G1W:S2C", y=0.25, sequence="WCA")],
+        "test": [dict(id="P2", source="A_X", mutant="A4C", y=2.0, sequence="MVLC")],
+    }
+    for split, records in recs.items():
+        (raw / f"tsuboyama_{split}.json").write_text(json.dumps(records))
+    monkeypatch.setattr(TsuboyamaDataset, "root", str(tmp_path / "tsuboyama"))
+    for split, name in (("train", "train"), ("val", "valid"), ("test", "test")):
+        (graph,) = TsuboyamaDataset(split)
+        rec = recs[name][0]
+        assert graph.id == rec["id"] and graph.seq == rec["sequence"] and graph.source == rec["source"]
+        assert graph.y.dtype == torch.float32 and abs(float(graph.y) - rec["y"]) < 1e-6
+        assert torch.equal(graph.pos, torch.from_numpy(coords[rec["source"]])) and graph.x.shape == (
+            len(rec["sequence"]),
+        )
+
+
+def test_tsuboyama_check_variants(monkeypatch):
+    """A variant whose listed mutations are not where its sequence differs from the wild type fails loudly."""
+    import pandas as pd
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))  # it imports build_deeploc
+    build = _load_script("build_tsuboyama")
+    df = pd.DataFrame(
+        {
+            "ID": ["P0", "P1"],
+            "source": ["A_X", "A_X"],
+            "mutant": ["M1K", "M1K:A4C"],
+            "sequence": ["KVLA", "KVLC"],
+        }
+    )
+    build.check_variants(df, {"A_X": "MVLA"})
+    with pytest.raises(AssertionError, match="do not match"):
+        build.check_variants(df.assign(mutant=["M1K", "M1K"]), {"A_X": "MVLA"})
+    with pytest.raises(AssertionError, match="do not match"):
+        build.check_variants(df.assign(mutant=["M1W", "M1K:A4C"]), {"A_X": "MVLA"})  # wrong residue at the right place
+
+
 def test_deeploc_split_matching():
     """PEER records are matched to DeepLoc entries by sequence, through PEER's truncation of long sequences."""
     import importlib.util

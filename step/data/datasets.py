@@ -475,6 +475,48 @@ class MeltomeSpeciesDataset(MeltomeDataset):
         return data_list
 
 
+class TsuboyamaDataset(DownstreamDataset):
+    """Folding stability of 64 small domains' substitution variants (Tsuboyama et al. 2023, as curated by ProteinGym).
+
+    The proteins and the random 70/20/10 split are PLMSommelier's (arXiv:2608.12090). ``scripts/build_tsuboyama.py``
+    makes the raw files: one json of records (``id``, ``source``, ``mutant``, ``y``, ``sequence``) per split and
+    ``tsuboyama_structures.h5`` with the wild type's CA coordinates per ``source``. A variant has its wild type's
+    coordinates and its own residue types. Graphs carry ``pos``, ``x``, ``y``, ``seq``, ``id`` and ``source``.
+    """
+
+    root = "data/tsuboyama"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return ["tsuboyama_train.json", "tsuboyama_valid.json", "tsuboyama_test.json", "tsuboyama_structures.h5"]
+
+    def download(self):
+        """Raw files are built by a script, from public sources."""
+        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
+        raise FileNotFoundError(
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
+            "Build them with `python scripts/build_tsuboyama.py` (downloads PLMSommelier's table and ProteinGym's models)."
+        )
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        data_list = []
+        with h5py.File(self.raw_paths[3], "r") as h5:
+            ca = {source: torch.from_numpy(h5[source][()]) for source in df["source"].unique()}
+        for row in tqdm(df.itertuples(), total=len(df)):
+            data_list.append(
+                Data(
+                    x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                    pos=ca[row.source].clone(),
+                    y=torch.tensor(row.y, dtype=torch.float32),
+                    seq=row.sequence,
+                    id=row.id,
+                    source=row.source,
+                )
+            )
+        return data_list
+
+
 class EnzymeClassDataset(DownstreamDataset):
     """Top-level enzyme class (EC 1-7) of experimental PDB chains: ProteinShake's EnzymeCommissionDataset.
 

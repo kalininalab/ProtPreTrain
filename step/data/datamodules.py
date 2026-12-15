@@ -25,6 +25,7 @@ from .datasets import (
     MeltomeDataset,
     MeltomeSpeciesDataset,
     StabilityDataset,
+    TsuboyamaDataset,
 )
 from .samplers import BucketBatchSampler, CellBatchSampler, DynamicBatchSampler
 from .transforms import SequenceOnly, StructureOnly, graph_transforms
@@ -573,6 +574,12 @@ class MeltomeSpeciesDataModule(DownstreamDataModule):
     """Predict the species a Meltome Atlas protein comes from (12 classes)."""
 
     dataset_class = MeltomeSpeciesDataset
+
+
+class TsuboyamaDataModule(DownstreamDataModule):
+    """Predict the folding stability of a domain variant."""
+
+    dataset_class = TsuboyamaDataset
 
 
 class EnzymeClassDataModule(DownstreamDataModule):
