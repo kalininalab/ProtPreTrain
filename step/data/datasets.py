@@ -414,10 +414,10 @@ class DeepLocDataset(DownstreamDataset):
 
 
 class MeltomeDataset(DownstreamDataset):
-    """Melting temperature (deg C) of natural proteins, Meltome Atlas, cluster split of ``cradle-bio/meltome_cluster_split``.
+    """Melting temperature (deg C) of natural proteins, Meltome Atlas as processed for PLMSommelier (arXiv:2608.12090): its sequences, labels and random 70/10/20 split.
 
     Data: Jarzab et al., "Meltome atlas - thermal proteome stability across the tree of life", Nat Methods 17:495
-    (2020); the split and the data are those PLMSommelier (arXiv:2608.12090) used.
+    (2020).
     ``scripts/build_meltome.py`` makes the raw files: one json of records (``id`` UniProt accession, ``y``,
     ``sequence``) per split and ``meltome_structures.h5`` mapping each accession to its AlphaFold CA coordinates.
     Graphs carry ``pos``, ``x``, ``y``, ``seq`` and ``id``.
@@ -451,6 +451,27 @@ class MeltomeDataset(DownstreamDataset):
                         id=row.id,
                     )
                 )
+        return data_list
+
+
+class MeltomeSpeciesDataset(MeltomeDataset):
+    """Which of 12 species a Meltome Atlas protein comes from; the same proteins and split as MeltomeDataset.
+
+    The human cell lines have no species class in PLMSommelier's table and are left out. Raw files are MeltomeDataset's.
+    """
+
+    root = "data/meltome_species"
+
+    @property
+    def raw_dir(self) -> str:
+        """The raw files are the regression task's, not a second copy."""
+        return os.path.join(MeltomeDataset.root, "raw")
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        df = df[df["species"] >= 0]
+        data_list = super()._prepare_data(df)
+        for graph, species in zip(data_list, df["species"], strict=True):
+            graph.y = torch.tensor(int(species))
         return data_list
 
 

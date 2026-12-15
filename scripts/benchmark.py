@@ -165,7 +165,8 @@ PROBE_METRICS = {
     "homology": {"test_fold/acc": "fold acc", "test_superfamily/acc": "superfam acc", "test_family/acc": "family acc"},
     "fluorescence": {"test/spearman": "fluorescence ρ"},
     "stability": {"test/spearman": "stability ρ"},
-    "meltome": {"test/spearman": "meltome ρ"},  # melting temperature, PLMSommelier's cluster split
+    "meltome": {"test/spearman": "meltome ρ", "test/pearson": "meltome r"},  # PLMSommelier's table and split
+    "meltome_species": {"test/mcc": "meltome species MCC", "test/acc": "meltome species acc"},
     "deeploc": {"test/acc": "deeploc acc"},  # 10-class subcellular localisation
 }
 EXPERIMENT = "step-bench"

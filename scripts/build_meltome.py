@@ -1,23 +1,22 @@
-"""Build the Meltome Atlas melting-temperature regression dataset (cluster split) with AlphaFold structures.
+"""Build the Meltome Atlas datasets (melting temperature and species) with AlphaFold structures.
 
     python scripts/build_meltome.py
 
-Writes the raw files step.data.MeltomeDataset reads to data/meltome/raw/:
+Writes the raw files step.data.MeltomeDataset and MeltomeSpeciesDataset read to data/meltome/raw/:
 
 - ``meltome_{train,valid,test}.json``: one record per unique sequence, ``id`` (UniProt accession), ``y`` (melting
-  temperature, deg C) and ``sequence``.
+  temperature, deg C), ``species`` (class 0-11, -1 for human cell lines, which the species task leaves out) and
+  ``sequence``.
 - ``meltome_structures.h5``: ``id`` -> float32 (N, 3) CA coordinates of its AlphaFold structure.
 
-Source: Jarzab et al., Nat Methods 17:495 (2020), as split by the HuggingFace dataset
-``cradle-bio/meltome_cluster_split`` (train/valid/test parquet files; ``seq_id`` is ``<UniProt accession>_<species>``).
-This is the Meltome Atlas PLMSommelier used (arXiv:2608.12090, Table 3: 30,231 proteins), so STEP's numbers are
-comparable with its. The test split has one row per sequence and is not touched, except for proteins without a
-matching AlphaFold model. Differences from the HF table, all deliberate:
-
-- A sequence measured several times in train/valid is one row with the mean Tm.
-- All lengths are kept, as in PLMSommelier; ``--max_length N`` drops longer sequences.
-- Structures are the current AlphaFold DB models (v6; v4 files are gone). A protein is kept only if the model's
-  sequence equals the measured one: this drops UniProt sequence updates and the fragment-modelled giants.
+Source: the processed dataset of PLMSommelier (Joeres et al., arXiv:2608.12090; Zenodo 10.5281/zenodo.21869126,
+``meltome_atlas_species.csv``), so STEP is probed on exactly the paper's sequences, labels and split: 30,231 unique
+sequences, a random 70/10/20 split (the paper's code draws it without a seed, so only this file reproduces it). The CSV
+has no accessions; they come from ``cradle-bio/meltome_cluster_split`` (the paper's raw data, ``seq_id`` is
+``<UniProt accession>_<species>``), which contains every sequence. Differences from the paper, all forced by the need
+for a structure: a protein is kept only if AlphaFold DB (v6; v4 files are gone) has a model whose sequence equals the
+measured one, which drops UniProt sequence updates and the fragment-modelled giants. ``--max_length N`` drops longer
+sequences too (default: all lengths, as in the paper).
 """
 
 import argparse
@@ -38,22 +37,38 @@ from build_deeploc import download  # same directory: pinned-hash downloader
 from step.data.parsers import ProtStructure
 
 HF = "https://huggingface.co/datasets/cradle-bio/meltome_cluster_split/resolve/12096fd3f70feb8d35cd5b0532e38f359293c28e/data/"
-SHA256 = {
+HF_SHA256 = {
     "train": "0ccf5723eab5012dfb4b08c0947cfd780542296f583cf4326719b668a9c2391e",
     "valid": "46d3f65d4469f9dfa629fc81da2bd9f3fea9d926576336a2c8a5692add824b0b",
     "test": "d61324103eddd497c09a3001c4759a035fe9e49c8b7ce6729b0fb184210eb5fc",
 }
+ZENODO = "https://zenodo.org/records/21869126/files/meltome_atlas_species.csv?download=1"
+ZENODO_SHA256 = "efc436db736adc66fe42e1ca2ab38d60b3e77939b02a81666f659f3e50291b20"
 AFDB = "https://alphafold.ebi.ac.uk/files/AF-{}-F1-model_v6.pdb"
 USER_AGENT = "STEP-build_meltome/1.0 (https://github.com/kalininalab/ProtPreTrain)"
 
 
-def collapse(df: pd.DataFrame) -> pd.DataFrame:
-    """One row per sequence: mean target, split test/valid/train (valid only if every row of it is)."""
-    df = df.assign(valid=df["validation"].fillna(False).astype(bool))
-    rows = df.groupby("sequence", sort=False).agg(y=("target", "mean"), set=("set", "first"), valid=("valid", "all"))
-    assert (df.groupby("sequence")["set"].nunique() == 1).all(), "a sequence is in both train and test"
-    rows["split"] = np.where(rows["set"] == "test", "test", np.where(rows["valid"], "valid", "train"))
-    return rows.reset_index()[["sequence", "y", "split"]]
+def read_dataset(paper: pd.DataFrame, hf: pd.DataFrame) -> pd.DataFrame:
+    """The paper's table (sequence, Tm, split, species class) with the candidate UniProt accessions of each sequence.
+
+    Fails loudly when a sequence is missing from the HF table or its mean Tm there differs from the paper's.
+    """
+    acc = hf.groupby("sequence")["seq_id"].agg(lambda ids: sorted({i.split("_")[0] for i in ids}))
+    tm = hf.groupby("sequence")["target"].mean()
+    missing = set(paper.sequence) - set(acc.index)
+    assert not missing, f"{len(missing)} sequences of the paper's table are not in the HF table"
+    assert np.allclose(tm.reindex(paper.sequence).to_numpy(), paper["Tm"].to_numpy()), "Tm differs from the HF table"
+    df = pd.DataFrame(
+        {
+            "sequence": paper.sequence,
+            "y": paper.Tm,
+            "split": paper.split.replace({"val": "valid"}),
+            "species": paper.label.fillna(-1).astype(int),
+            "accs": paper.sequence.map(acc),
+        }
+    )
+    assert df.sequence.is_unique and set(df.split) <= {"train", "valid", "test"}
+    return df
 
 
 def fetch_ca(acc: str, cache: Path):
@@ -102,20 +117,21 @@ def main():
     raw = root / "raw"
     raw.mkdir(parents=True, exist_ok=True)
 
-    parts = []
-    for split, sha in SHA256.items():
-        path = download(f"{HF}{split}-00000-of-00001.parquet", root / "download" / f"{split}.parquet", sha)
-        parts.append(pd.read_parquet(path).assign(split=split))
-    hf = pd.concat(parts, ignore_index=True)
-    seq2acc = hf.groupby("sequence")["seq_id"].agg(lambda ids: sorted({i.split("_")[0] for i in ids})).to_dict()
-    hf = hf.assign(validation=hf["split"] == "valid", set=np.where(hf["split"] == "test", "test", "train"))
-    df = collapse(hf)
-    print(f"cluster split: {len(hf)} rows, {len(df)} unique sequences")
+    hf = pd.concat(
+        [
+            pd.read_parquet(download(f"{HF}{k}-00000-of-00001.parquet", root / "download" / f"{k}.parquet", sha))
+            for k, sha in HF_SHA256.items()
+        ],
+        ignore_index=True,
+    )
+    paper = pd.read_csv(download(ZENODO, root / "download" / "meltome_atlas_species.csv", ZENODO_SHA256))
+    df = read_dataset(paper, hf)
+    print(f"{len(df)} unique sequences: {df.split.value_counts().to_dict()}")
     if args.max_length:
         df = df[df.sequence.str.len() <= args.max_length]
         print(f"{len(df)} with at most {args.max_length} residues")
 
-    cands = {s: seq2acc[s] for s in df.sequence}
+    cands = dict(zip(df.sequence, df.accs, strict=True))
     accs = sorted({a for v in cands.values() for a in v})
     print(f"{len(accs)} candidate accessions; fetching AlphaFold DB models with {args.workers} workers")
     cache = root / "download" / "af"
@@ -132,7 +148,7 @@ def main():
         mismatch += bool(found) and not ok
         if ok:
             coords[ok[0]] = structs[ok[0]][1]
-            records[row.split].append({"id": ok[0], "y": row.y, "sequence": row.sequence})
+            records[row.split].append({"id": ok[0], "y": row.y, "species": row.species, "sequence": row.sequence})
     print(f"dropped: {no_model} without an AlphaFold model, {mismatch} whose model sequence differs")
 
     out_h5 = raw / "meltome_structures.h5"

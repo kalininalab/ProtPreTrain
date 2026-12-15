@@ -504,8 +504,9 @@ def test_meltome_dataset(tmp_path, monkeypatch):
         for acc, ca in coords.items():
             h5.create_dataset(acc, data=ca)
     split_accs = {"train": ["P1", "P2"], "valid": ["P3"], "test": ["P4"]}
+    sp = {"P1": 3, "P2": -1, "P3": 11, "P4": 0}  # -1: a human cell line, no species class
     for split, ids in split_accs.items():
-        records = [dict(id=a, y=40.0 + 3.5 * i, sequence=seqs[a]) for i, a in enumerate(ids)]
+        records = [dict(id=a, y=40.0 + 3.5 * i, species=sp[a], sequence=seqs[a]) for i, a in enumerate(ids)]
         (raw / f"meltome_{split}.json").write_text(json.dumps(records))
 
     monkeypatch.setattr(MeltomeDataset, "root", str(tmp_path / "meltome"))
@@ -518,6 +519,13 @@ def test_meltome_dataset(tmp_path, monkeypatch):
             assert graph.y.dtype == torch.float32 and abs(float(graph.y) - (40.0 + 3.5 * i)) < 1e-5
             assert graph.x.dtype == torch.long and torch.allclose(graph.pos, torch.from_numpy(coords[acc]))
 
+    from step.data.datasets import MeltomeSpeciesDataset
+
+    monkeypatch.setattr(MeltomeSpeciesDataset, "root", str(tmp_path / "meltome_species"))
+    train, valid = MeltomeSpeciesDataset("train"), MeltomeSpeciesDataset("val")
+    assert [g.id for g in train] == ["P1"] and train[0].y.dtype == torch.long and int(train[0].y) == 3
+    assert [int(g.y) for g in valid] == [11]  # the cell line P2 is left out, and the regression files are untouched
+
 
 def test_meltome_missing_raw_files(tmp_path, monkeypatch):
     """Meltome's error points at its build script."""
@@ -528,27 +536,36 @@ def test_meltome_missing_raw_files(tmp_path, monkeypatch):
         MeltomeDataset("train")
 
 
-def test_meltome_collapse(monkeypatch):
-    """Repeated measurements of one sequence become one row (mean Tm); validation only if all its rows are."""
+def test_meltome_read_dataset(monkeypatch):
+    """The paper's table gets accessions from the HF table; a sequence or Tm that disagrees must fail loudly."""
     import pandas as pd
 
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))  # it imports build_deeploc
     build = _load_script("build_meltome")
-    flip = pd.DataFrame(
+    hf = pd.DataFrame(
         {
-            "sequence": ["AAA", "AAA", "CCC", "CCC", "DDD"],
-            "target": [40.0, 50.0, 41.0, 43.0, 60.0],
-            "set": ["train", "train", "train", "train", "test"],
-            "validation": [True, True, True, False, None],
+            "seq_id": ["P1_Mus_musculus_lysate", "P1_Mus_musculus_cells", "P9_Homo_sapiens_K562", "P2_Danio_rerio_x"],
+            "sequence": ["AAA", "AAA", "AAA", "CCC"],
+            "target": [40.0, 50.0, 45.0, 60.0],
         }
     )
-    rows = build.collapse(flip).set_index("sequence")
-    assert rows.loc["AAA", "y"] == 45.0 and rows.loc["AAA", "split"] == "valid"
-    assert rows.loc["CCC", "y"] == 42.0 and rows.loc["CCC", "split"] == "train"
-    assert rows.loc["DDD", "split"] == "test"
-    flip.loc[4, "sequence"] = "AAA"  # a sequence in both train and test must fail loudly
-    with pytest.raises(AssertionError):
-        build.collapse(flip)
+    paper = pd.DataFrame(
+        {
+            "sequence": ["AAA", "CCC"],
+            "Tm": [45.0, 60.0],
+            "split": ["val", "test"],
+            "label": [float("nan"), 8.0],
+        }
+    )
+    df = build.read_dataset(paper, hf).set_index("sequence")
+    assert (
+        df.loc["AAA", "accs"] == ["P1", "P9"] and df.loc["AAA", "split"] == "valid" and df.loc["AAA", "species"] == -1
+    )
+    assert df.loc["CCC", "species"] == 8 and df.loc["CCC", "y"] == 60.0
+    with pytest.raises(AssertionError, match="Tm differs"):
+        build.read_dataset(paper.assign(Tm=[44.0, 60.0]), hf)
+    with pytest.raises(AssertionError, match="not in the HF table"):
+        build.read_dataset(paper.assign(sequence=["AAA", "GGG"]), hf)
 
 
 def test_deeploc_split_matching():

@@ -23,6 +23,7 @@ from .datasets import (
     FoldCompDataset,
     HomologyDataset,
     MeltomeDataset,
+    MeltomeSpeciesDataset,
     StabilityDataset,
 )
 from .samplers import BucketBatchSampler, CellBatchSampler, DynamicBatchSampler
@@ -566,6 +567,12 @@ class MeltomeDataModule(DownstreamDataModule):
     """Predict melting temperature."""
 
     dataset_class = MeltomeDataset
+
+
+class MeltomeSpeciesDataModule(DownstreamDataModule):
+    """Predict the species a Meltome Atlas protein comes from (12 classes)."""
+
+    dataset_class = MeltomeSpeciesDataset
 
 
 class EnzymeClassDataModule(DownstreamDataModule):

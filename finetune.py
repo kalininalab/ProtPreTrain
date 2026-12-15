@@ -11,6 +11,7 @@ from step.data import (
     FluorescenceDataModule,
     HomologyDataModule,
     MeltomeDataModule,
+    MeltomeSpeciesDataModule,
     StabilityDataModule,
 )
 from step.data.datamodules import DTIDataModule
@@ -27,7 +28,7 @@ parser.add_argument(
     "--dataset",
     type=str,
     default="fluorescence",
-    choices=["fluorescence", "stability", "homology", "deeploc", "meltome", "enzymeclass", "dti"],
+    choices=["fluorescence", "stability", "homology", "deeploc", "meltome", "meltome_species", "enzymeclass", "dti"],
 )
 parser.add_argument("--model_source", type=str, choices=["checkpoint", "huggingface", "ankh", "prostt5"])
 parser.add_argument("--model", type=str, help="Local .ckpt path (checkpoint) or model name")
@@ -100,6 +101,8 @@ if config.dataset == "homology":
     model = HomologyModel(num_classes=1195, **head_kwargs)
 elif config.dataset == "deeploc":
     model = ClassificationModel(num_classes=10, per_class=True, **head_kwargs)
+elif config.dataset == "meltome_species":
+    model = ClassificationModel(num_classes=12, per_class=True, **head_kwargs)
 elif config.dataset == "enzymeclass":
     model = ClassificationModel(num_classes=7, per_class=True, **head_kwargs)
 elif config.dataset == "dti":
@@ -114,6 +117,7 @@ data = {
     "homology": HomologyDataModule,
     "deeploc": DeepLocDataModule,
     "meltome": MeltomeDataModule,
+    "meltome_species": MeltomeSpeciesDataModule,
     "enzymeclass": EnzymeClassDataModule,
     "dti": DTIDataModule,
 }[config.dataset](
