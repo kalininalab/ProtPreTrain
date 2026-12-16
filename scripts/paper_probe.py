@@ -54,7 +54,7 @@ def probe(train, val, test, task: str) -> dict:
 
     if task == "regression":
         model = LinearRegression().fit(*train)
-        score = lambda y, p: float(np.corrcoef(y, p)[0, 1])  # noqa: E731
+        score = lambda y, p: float(np.corrcoef(np.ravel(y), np.ravel(p))[0, 1])  # noqa: E731
         name = "pearson"
     elif task == "classification":
         model = LogisticRegression(class_weight="balanced", max_iter=1000).fit(*train)

@@ -720,9 +720,9 @@ def test_gb1_mutations_and_deeploc2_checks(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts"))
     gb1 = _load_script("build_gb1")
     assert gb1.mutations("MVLA", "KVLC") == "M1K:A4C"
-    for bad in ("MVL", "MVLA"):  # a different length; no mutation at all
-        with pytest.raises(AssertionError):
-            gb1.mutations("MVLA", bad)
+    assert gb1.mutations("MVLA", "MVLA") == ""  # the wild type itself is a variant of the dataset
+    with pytest.raises(AssertionError):  # a different length
+        gb1.mutations("MVLA", "MVL")
 
     dl = _load_script("build_deeploc2")
     labels = {c: [1, 0] for c in dl.LOCATIONS}

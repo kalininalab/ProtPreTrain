@@ -32,10 +32,9 @@ WILD_TYPE = "MTYKLILNGKTLKGETTTEAVDAATAEKVFKQYANDNGVDGEWTYDDATKTFTVTE"
 
 
 def mutations(wild_type: str, sequence: str) -> str:
-    """``A10C:G12H``-style list of the substitutions turning ``wild_type`` into ``sequence`` (equal lengths)."""
+    """``A10C:G12H``-style substitutions turning ``wild_type`` into ``sequence`` ("" for the wild type itself)."""
     assert len(sequence) == len(wild_type), "a variant of a different length"
     diff = [f"{a}{i + 1}{b}" for i, (a, b) in enumerate(zip(wild_type, sequence, strict=True)) if a != b]
-    assert diff, "a variant equal to the wild type"
     return ":".join(diff)
 
 

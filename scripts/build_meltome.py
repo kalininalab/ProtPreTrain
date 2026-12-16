@@ -83,7 +83,7 @@ def fetch_ca(acc: str, cache: Path):
         with np.load(hit) as z:
             return str(z["seq"]), z["ca"]
     err = None
-    for attempt in range(10):
+    for attempt in range(30):
         try:
             req = urllib.request.Request(AFDB.format(acc), headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=60) as resp:
@@ -99,7 +99,7 @@ def fetch_ca(acc: str, cache: Path):
         except OSError as e:
             err = e
         time.sleep(min(2**attempt, 60))  # 429 = rate limited: back off
-    raise RuntimeError(f"{acc}: AlphaFold DB did not answer after 10 tries, last error: {err!r}")
+    raise RuntimeError(f"{acc}: AlphaFold DB did not answer after 30 tries, last error: {err!r}")
 
 
 def main():

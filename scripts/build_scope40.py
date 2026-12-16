@@ -38,6 +38,8 @@ def read_domains(tgz: Path, wanted: set) -> dict:
     with tarfile.open(tgz, "r|gz") as tar:
         for member in tar:
             sid = Path(member.name).stem
+            if sid not in wanted and "g" + sid[1:] in wanted:  # the table writes d1aht.1 as g1aht.1
+                sid = "g" + sid[1:]
             if member.isfile() and sid in wanted:
                 struct = ProtStructure(tar.extractfile(member).read().decode())
                 out[sid] = (struct.get_sequence(), struct.get_coords().numpy().astype(np.float32))
@@ -59,6 +61,11 @@ def main():
     domains = read_domains(download(ASTRAL, root / "download" / "pdbstyle.tgz", ASTRAL_SHA256), set(df.scope_id))
     same = sum(domains[r.scope_id][0] == r.sequence for r in df.itertuples())
     print(f"{len(df)} domains; the structure's sequence equals the paper's table for {same}")
+
+    empty = sorted(sid for sid, (seq, _) in domains.items() if not seq)  # no standard residue (e.g. d6a1ia1)
+    print(f"dropping {len(empty)} domains without residues: {empty}")
+    domains = {sid: v for sid, v in domains.items() if sid not in empty}
+    df = df[df.scope_id.isin(domains)]
 
     records = {
         split: [

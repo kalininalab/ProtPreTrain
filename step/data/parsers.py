@@ -40,6 +40,8 @@ def aminoacids(value: Union[str, int], target: str) -> Union[str, int]:
     """Converts between one-letter, three-letter, and code representations of amino acids."""
     if isinstance(value, str):
         value = value.upper()
+    # PDB oddities: selenocysteine is cysteine, pyrrolysine lysine, unknown and ambiguous residues are X
+    value = {"SEC": "CYS", "PYL": "LYS", "UNK": "X", "ASX": "X", "GLX": "X"}.get(value, value)
     if target == "one":
         if len(value) == 1:
             return value
