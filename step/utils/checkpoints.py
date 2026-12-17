@@ -54,8 +54,8 @@ class KeepCheckpoints(pl.Callback):
 
     def load_state_dict(self, state_dict: dict) -> None:
         """Restore what a resumed run has already kept."""
-        self.saved = set(state_dict.get("saved", []))
-        self.window.extend(state_dict.get("window", []))
+        self.saved = set(state_dict["saved"])
+        self.window.extend(state_dict["window"])
 
     def on_train_start(self, trainer, pl_module) -> None:
         """Resolve the schedule against the run length; step 0 is kept before the first update."""
@@ -107,7 +107,7 @@ class KeepCheckpoints(pl.Callback):
     def _keep(self, trainer, pl_module) -> None:
         step = trainer.global_step
         path = os.path.join(self.dirpath, f"{kept_name(step)}.ckpt")
-        # save_checkpoint is collective under DDP; every rank calls it, rank 0 writes
+        # collective under DDP: every rank calls it
         trainer.save_checkpoint(path, weights_only=True)
         if trainer.is_global_zero:
             record = {

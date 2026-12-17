@@ -89,9 +89,9 @@ line-length = 119
 fix = true
 lint.select = ["E","F","W","B"]
 lint.isort.known-first-party = ["step"]
-lint.ignore = ["E501", "F841", "F811", "F401"]
+lint.ignore = ["E501", "F841", "F811"]
 # train.py parses args before importing torch so --help stays fast
-lint.per-file-ignores = { "train.py" = ["E402"] }
+lint.per-file-ignores = { "train.py" = ["E402"], "__init__.py" = ["F401"] }
 
 
 [tool.interrogate]

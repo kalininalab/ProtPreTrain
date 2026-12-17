@@ -1,6 +1,5 @@
 import json
 import os
-import warnings
 from typing import List, Literal, Optional
 
 import numpy as np
@@ -155,7 +154,6 @@ class DownstreamDataModule(LightningDataModule):
     """
 
     dataset_class = None
-    # Splits embedded for the test stage; also the order of test_dataloader()
     test_splits = ("test",)
     # Bump when the embeddings of an unchanged encoder change; caches written under another key are recomputed
     EMBED_CACHE_VERSION = 2
@@ -200,7 +198,6 @@ class DownstreamDataModule(LightningDataModule):
         self.kwargs = kwargs
         self.model = None
         self._transforms = None
-        # (mean, std) of the train split's embeddings, fixed at the first setup and applied to every split
         self.embed_stats = None
         if ablation == "sequence" and feature_extract_model_source == "checkpoint":
             # Changes the pre_transform (straight-line positions), so they need their own processed files
@@ -215,8 +212,7 @@ class DownstreamDataModule(LightningDataModule):
             # SequenceOnly goes first, so that edges and PE are built from the straight-line positions
             pre_transform = [SequenceOnly()] if self.ablation == "sequence" else []
             pre_transform = T.Compose(pre_transform + [T.Center(), T.NormalizeRotation()])
-            # The graph is built at embedding time from the encoder's own hyperparameters, so processed files
-            # don't go stale when radius or PE type change between checkpoints
+            # graph built from the encoder's own hparams at embedding time, so processed files never go stale
             transform = [StructureOnly(self.ablation_maskfrac)] if self.ablation == "structure" else []
             transform += graph_transforms(
                 hparams.get("radius", self.radius),
@@ -247,8 +243,7 @@ class DownstreamDataModule(LightningDataModule):
     def _load_denoise_model(self):
         model = DenoiseModel.load_from_checkpoint(self.feature_extract_model, map_location="cpu")
         if self.random_init:
-            # No-pretraining control: same architecture and hyperparameters, fresh weights. Seeded on its own, so the
-            # weights don't depend on the head seed or on how much of the global RNG stream was used before
+            # no-pretraining control: seeded on its own, independent of the head seed and the global RNG
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(self.random_init_seed)
                 model = DenoiseModel(**model.hparams)
@@ -313,10 +308,6 @@ class DownstreamDataModule(LightningDataModule):
             model.eval()
             return model, tokenizer
         elif self.feature_extract_model_source == "prostt5":
-            """
-            Mainly based on
-            https://github.com/mheinzinger/ProstT5/blob/bfc140799e3aed6d0e2f9e0e8965a8746f2dbbc2/scripts/embed.py#L20
-            """
             from transformers import T5EncoderModel, T5Tokenizer
 
             model = T5EncoderModel.from_pretrained("Rostlab/ProstT5")
@@ -348,7 +339,6 @@ class DownstreamDataModule(LightningDataModule):
         if stage == "test" or stage is None:
             splits += list(self.test_splits)
         if self.standardize and self.embed_stats is None and "train" not in splits:
-            # Standardization statistics always come from the train split
             splits.insert(0, "train")
         for split in splits:
             setattr(
@@ -396,7 +386,7 @@ class DownstreamDataModule(LightningDataModule):
             self._embed(splits)
             return
         os.makedirs(self.embed_cache, exist_ok=True)
-        # Head-seed jobs sharing a cache start together: the first embeds, the others wait and load its result
+        # head-seed jobs sharing a cache: the first embeds, the others wait and load
         with FileLock(os.path.join(self.embed_cache, ".lock")):
             key_path = os.path.join(self.embed_cache, "key.json")
             key = self._cache_key()
@@ -405,7 +395,7 @@ class DownstreamDataModule(LightningDataModule):
                 with open(key_path) as f:
                     stored = json.load(f)
             if stored != key:
-                # Written by another encoder setup: drop every split, not only the ones this stage needs
+                # another encoder setup wrote it: drop every split
                 for name in os.listdir(self.embed_cache):
                     if name.endswith(".pt"):
                         os.remove(os.path.join(self.embed_cache, name))
@@ -522,12 +512,7 @@ class DownstreamDataModule(LightningDataModule):
             self._assign_data(split, data_list)
 
     def _embed_with_prostt5(self, splits: List[str]) -> List[Data]:
-        """
-        Mainly based on
-        https://github.com/mheinzinger/ProstT5/blob/bfc140799e3aed6d0e2f9e0e8965a8746f2dbbc2/scripts/embed.py#L54
-        Interesting are lines 63, 89-91, 101-129
-        """
-
+        """Based on https://github.com/mheinzinger/ProstT5/blob/bfc140799e3aed6d0e2f9e0e8965a8746f2dbbc2/scripts/embed.py#L54"""
         model, vocab = self.load_pretrained_model()
         model.to("cuda")
         for split in splits:
@@ -540,12 +525,8 @@ class DownstreamDataModule(LightningDataModule):
                 token_encoding = vocab.batch_encode_plus(
                     [seq], add_special_tokens=True, padding="longest", return_tensors="pt"
                 ).to("cuda")
-                try:
-                    with torch.no_grad():
-                        embedding_repr = model(token_encoding.input_ids, attention_mask=token_encoding.attention_mask)
-                except torch.cuda.OutOfMemoryError:
-                    warnings.warn(f"prostt5 embedding OOM for {i} (L={len(i.seq)}), skipping", stacklevel=2)
-                    continue
+                with torch.no_grad():
+                    embedding_repr = model(token_encoding.input_ids, attention_mask=token_encoding.attention_mask)
                 i.x = embedding_repr.last_hidden_state[0, 1 : len(i.seq) + 1].mean(dim=0)
                 data_list.append(i)
             self._assign_data(split, data_list)
@@ -624,7 +605,7 @@ class EnzymeClassDataModule(DownstreamDataModule):
 
 
 class DTIDataModule(DownstreamDataModule):
-    """Predict peptide stability."""
+    """Predict drug-target binding affinity."""
 
     dataset_class = DTIDataset
 

@@ -47,11 +47,27 @@ class PerLabelLogistic:
         return np.stack([np.full(len(x), m) if isinstance(m, int) else m.predict(x) for m in self.models], axis=1)
 
 
-def probe(train, val, test, task: str) -> dict:
-    """Fit on ``train = (X, y)``; Pearson ('regression') or MCC ('classification', 'multilabel') on val and test."""
+def zscore(train, *others):
+    """Standardise every feature with the train split's mean and std (a constant feature keeps std 1)."""
+    mean, std = train[0].mean(0), train[0].std(0)
+    std = np.where(std > 0, std, 1.0)
+    return [((x - mean) / std, y) for x, y in (train, *others)]
+
+
+def probe(train, val, test, task: str, standardize: bool = False, extra_tests: dict = None) -> dict:
+    """Fit on ``train = (X, y)``; Pearson ('regression') or MCC ('classification', 'multilabel') on val and test.
+
+    ``extra_tests`` ({name: (X, y)}) adds ``test_<name>/<metric>`` entries (homology has three test splits).
+    ``standardize`` z-scores the features with the train split's statistics first. The L2 logistic head is not
+    scale-invariant: embeddings with a large constant offset and small informative variance are under-fitted raw.
+    """
     from sklearn.linear_model import LinearRegression, LogisticRegression
     from sklearn.metrics import matthews_corrcoef
 
+    extra_tests = extra_tests or {}
+    if standardize:
+        train, val, test, *extra = zscore(train, val, test, *extra_tests.values())
+        extra_tests = dict(zip(extra_tests, extra, strict=True))
     if task == "regression":
         model = LinearRegression().fit(*train)
         score = lambda y, p: float(np.corrcoef(np.ravel(y), np.ravel(p))[0, 1])  # noqa: E731
@@ -69,8 +85,12 @@ def probe(train, val, test, task: str) -> dict:
     return {
         "task": task,
         "metric": name,
+        "standardize": standardize,
         "n_train": len(train[1]),
-        **{f"{split}/{name}": score(y, model.predict(x)) for split, (x, y) in (("val", val), ("test", test))},
+        **{
+            f"{split}/{name}": score(y, model.predict(x))
+            for split, (x, y) in (("val", val), ("test", test), *((f"test_{n}", d) for n, d in extra_tests.items()))
+        },
     }
 
 
@@ -95,10 +115,20 @@ def main():
     )
     parser.add_argument("--task", required=True, choices=["regression", "classification", "multilabel"])
     parser.add_argument("--layer", type=int, default=None, help="GPS layer (needs a cache written with --layer)")
+    parser.add_argument("--tests", nargs="*", default=[], help="extra test splits: test_<name>.pt for each name")
+    parser.add_argument(
+        "--standardize", action="store_true", help="z-score features with the train split's statistics"
+    )
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    splits = [load_split(args.cache / f"{s}.pt", args.layer) for s in ("train", "val", "test")]
-    result = probe(*splits, args.task) | {"cache": str(args.cache), "layer": args.layer}
+    names = [
+        "train",
+        "val",
+        "test" if (args.cache / "test.pt").exists() else f"test_{args.tests[0]}",
+    ]  # homology: no test.pt
+    splits = [load_split(args.cache / f"{s}.pt", args.layer) for s in names]
+    extra = {n: load_split(args.cache / f"test_{n}.pt", args.layer) for n in args.tests}
+    result = probe(*splits, args.task, args.standardize, extra) | {"cache": str(args.cache), "layer": args.layer}
     args.out.write_text(json.dumps(result, indent=1))
     print(json.dumps(result))
 

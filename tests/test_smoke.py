@@ -97,7 +97,6 @@ def test_import_everything():
         "step.models",
         "step.models.denoise",
         "step.models.downstream",
-        "step.models.utils",
         "step.utils",
         "step.utils.tracking",
         "step.utils.cli",

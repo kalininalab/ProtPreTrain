@@ -20,19 +20,17 @@ sequences too (default: all lengths, as in the paper).
 """
 
 import argparse
-import collections
 import hashlib
-import json
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import h5py
 import numpy as np
 import pandas as pd
 from build_deeploc import download  # same directory: pinned-hash downloader
+from rawio import write_raw
 
 from step.data.parsers import ProtStructure
 
@@ -115,7 +113,6 @@ def main():
     args = parser.parse_args()
     root = Path(args.root)
     raw = root / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
 
     hf = pd.concat(
         [
@@ -151,22 +148,9 @@ def main():
             records[row.split].append({"id": ok[0], "y": row.y, "species": row.species, "sequence": row.sequence})
     print(f"dropped: {no_model} without an AlphaFold model, {mismatch} whose model sequence differs")
 
-    out_h5 = raw / "meltome_structures.h5"
-    with h5py.File(out_h5.with_name(out_h5.name + ".part"), "w") as h5:
-        for acc, ca in sorted(coords.items()):
-            h5.create_dataset(acc, data=ca)
-    out_h5.with_name(out_h5.name + ".part").replace(out_h5)
-    for split, recs in records.items():
+    for recs in records.values():
         recs.sort(key=lambda r: hashlib.md5(r["id"].encode()).hexdigest())  # a fixed shuffle
-        y = np.array([r["y"] for r in recs])
-        print(f"{split:<6} {len(recs):>6}  Tm mean {y.mean():.1f} std {y.std():.1f}")
-        path = raw / f"meltome_{split}.json"
-        path.with_name(path.name + ".part").write_text(json.dumps(recs))
-        path.with_name(path.name + ".part").replace(path)
-    for path in sorted(raw.iterdir()):
-        print(
-            f"{path}: {path.stat().st_size / 2**20:.1f} MiB  sha256 {hashlib.file_digest(open(path, 'rb'), 'sha256').hexdigest()}"
-        )
+    write_raw(raw, "meltome", records, coords)
 
 
 if __name__ == "__main__":

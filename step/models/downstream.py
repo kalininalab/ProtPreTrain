@@ -23,7 +23,7 @@ class LazySimpleMLP(torch.nn.Module):
         )
 
     def forward(self, x):
-        """"""
+        """Apply the MLP."""
         return self.main(x)
 
 
@@ -40,7 +40,7 @@ class SimpleMLP(torch.nn.Module):
         )
 
     def forward(self, x):
-        """"""
+        """Apply the MLP."""
         return self.main(x)
 
 
@@ -103,7 +103,7 @@ class BaseModel(LightningModule):
         return self.shared_step(*args, **kwargs, step_name="val")
 
     def test_step(self, *args, **kwargs) -> dict:
-        """Validation step."""
+        """Test step."""
         return self.shared_step(*args, **kwargs, step_name="test")
 
     def configure_optimizers(self) -> Any:
@@ -135,8 +135,7 @@ class RegressionModel(BaseModel):
                 "mae": MeanAbsoluteError,
                 "r2": R2Score,
                 "spearman": SpearmanCorrCoef,
-                # float64: in float32, torchmetrics reports zero variance (NaN) when a few extreme predictions
-                # dominate it, although the correlation is well defined
+                # float64: in float32 a few extreme predictions make torchmetrics report zero variance (NaN)
                 "pearson": lambda: PearsonCorrCoef().set_dtype(torch.float64),
             }
         )
@@ -165,15 +164,12 @@ class ClassificationModel(BaseModel):
         super().__init__()
         self.linear = make_head(head, hidden_dim, num_classes, dropout)
         self.num_classes = num_classes
-        # test-set recall per class (``test/recall_<class>``) for tasks with few classes; Lightning can only log
-        # scalar metrics, so it is not part of the MetricCollection
+        # outside the MetricCollection: Lightning logs scalar metrics only
         self.class_recall = MulticlassAccuracy(num_classes, average=None) if per_class else None
         self.epoch_metrics = self._stage_metrics(
             {
-                # micro: plain fraction correct, as the functional accuracy logged before
                 "acc": lambda: MulticlassAccuracy(num_classes, average="micro"),
-                # weighted by class support: classes absent from a split (most of homology's 1195 in any test set)
-                # count 0 instead of dragging a macro average towards zero
+                # weighted: classes absent from a split (most of homology's 1195) must not drag a macro average to 0
                 "auc": lambda: MulticlassAUROC(num_classes, average="weighted"),
                 "mcc": lambda: MulticlassMatthewsCorrCoef(num_classes),
             }
@@ -224,7 +220,7 @@ class DTIModel(RegressionModel):
         self.linear = LazySimpleMLP(hidden_dim * 2, 1, dropout)
 
     def forward(self, batch: Data) -> Data:
-        """Return updated batch with noise and node type predictions."""
+        """Predict affinity from the protein embedding and the ligand fingerprint."""
         num_nodes = len(batch)
         prot = batch.x.view(num_nodes, -1)
         drug = batch.ecfp.view(num_nodes, -1)

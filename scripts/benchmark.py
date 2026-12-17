@@ -278,17 +278,7 @@ def cmd_loader(args, _passthrough):
     import torch_geometric.transforms as T
 
     from step.data.datasets import FoldCompDataset
-    from step.data.transforms import MaskType, PosNoise
-
-    try:
-        from step.data.transforms import graph_transforms
-    except ImportError:  # older checkout: rebuild the equivalent list
-
-        def graph_transforms(radius, pe="rw", walk_length=20, **_):
-            from step.data.transforms import RandomWalkPE
-
-            out = [T.RadiusGraph(radius), T.ToUndirected()]
-            return out + ([RandomWalkPE(walk_length, attr_name="pe", cuda=False)] if pe == "rw" else [])
+    from step.data.transforms import MaskType, PosNoise, graph_transforms
 
     torch.set_num_threads(1)  # one dataloader worker = one thread
     ds = FoldCompDataset(
@@ -392,7 +382,7 @@ def cmd_pretrain(args, passthrough):
 
 
 def _probe_targets(out: Path, configs: list) -> list:
-    """(label, run dir, pretrain json, random_init) for every finished pretraining run, plus random-init controls."""
+    """(run dir, pretrain json, random_init) for every finished pretraining run, plus random-init controls."""
     targets = []
     for cfg in configs:
         for d in sorted(out.glob(f"{glob_escape(cfg['name'])}_s*")):

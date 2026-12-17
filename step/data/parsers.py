@@ -1,7 +1,5 @@
-import gzip
-import os
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Union
 
 import torch
 
@@ -61,10 +59,11 @@ def aminoacids(value: Union[str, int], target: str) -> Union[str, int]:
             return THREE_TO_CODE[ONE_TO_THREE[value]]
     else:
         raise ValueError("Target must be one of ['one', 'three', 'code']")
+    raise ValueError(f"cannot convert {value!r} to {target!r}")
 
 
 class Residue:
-    """Residue class"""
+    """One CA atom: residue name and coordinates."""
 
     def __init__(self, name: str, x: float, y: float, z: float):
         self.name = name.lower()
@@ -81,70 +80,25 @@ class Residue:
             z=float(line[46:54]),
         )
 
-    @classmethod
-    def from_cif_line(cls, line: str):
-        return cls(
-            name=line[20:23].strip(),
-            x=float(line[34:42].strip()),
-            y=float(line[42:50].strip()),
-            z=float(line[50:58].strip()),
-        )
-
 
 class ProtStructure:
     """Protein structure class."""
 
     def __init__(self, input_data: Union[str, Path]) -> None:
         self.residues = []
-        if check_path_valid(input_data):  # valid path == file
-            suffixes = Path(input_data).suffixes
-            if ".gz" in suffixes:  # if the file is gzipped
-                with gzip.open(input_data, "rt") as f:
-                    content = f.read()
-            else:
-                with open(input_data, "r") as f:
-                    content = f.read()
-        else:  # invalid path == string
-            content = input_data
-        file_format = check_file_format(content)
-        if file_format == "pdb":
-            self.parse_pdb(content)
-        elif file_format == "cif":
-            self.parse_cif(content)
-        else:
-            raise ValueError("File format not recognized")
+        content = Path(input_data).read_text() if check_path_valid(input_data) else input_data
+        self.parse_pdb(content)
 
-    def parse_pdb(self, content: List[str]) -> None:
-        """Parse PDB file"""
+    def parse_pdb(self, content: str) -> None:
+        """Parse the CA atoms of PDB text."""
         for line in content.splitlines():
             if line.startswith("ATOM") and line[12:16].strip() == "CA":
-                res = Residue.from_pdb_line(line)
-                self.residues.append(res)
-
-    def parse_cif(self, content: List[str]) -> None:
-        """Parse CIF file"""
-        for line in content.splitlines():
-            if line.startswith("ATOM") and line[14:18].strip() == "CA":
-                res = Residue.from_cif_line(line)
-                self.residues.append(res)
+                self.residues.append(Residue.from_pdb_line(line))
 
     def get_coords(self) -> torch.Tensor:
         """Get coordinates of all atoms"""
         coords = [[res.x, res.y, res.z] for res in self.residues]
         return torch.tensor(coords)
-
-    def get_nodes(self) -> torch.Tensor:
-        """Get features of all nodes of a graph"""
-        return torch.tensor([aminoacids(res.name, "code") for res in self.residues])
-
-    def get_edges(self, threshold: float) -> torch.Tensor:
-        """Get edges of a graph using threshold as a cutoff"""
-        coords = self.get_coords()
-        dist = torch.cdist(coords, coords)
-        edges = torch.where(dist < threshold)
-        edges = torch.cat([arr.view(-1, 1) for arr in edges], axis=1)
-        edges = edges[edges[:, 0] != edges[:, 1]]
-        return edges.t()
 
     def get_graph(self) -> dict:
         """Get a point cloud representation of a protein."""
@@ -164,24 +118,8 @@ class ProtStructure:
 
 
 def check_path_valid(path: str, max_path_length: int = 512):
-    """Check if path is valid."""
+    """Whether ``path`` is an existing file (long strings are PDB text, not paths)."""
     if len(path) > max_path_length:
         return False
     p = Path(path)
     return p.is_file()
-
-
-def check_file_format(content: str) -> Optional[str]:
-    """Check if the content is PDB or CIF format."""
-    pdb_keywords = ["ATOM", "HETATM", "TER", "MODEL", "ENDMDL", "HEADER", "COMPND"]
-    cif_keywords = ["_atom_site.group_PDB", "_atom_site.id", "_atom_site.type_symbol"]
-
-    pdb_count = sum([1 for keyword in pdb_keywords if keyword in content])
-    cif_count = sum([1 for keyword in cif_keywords if keyword in content])
-
-    if pdb_count > 0 and cif_count == 0:
-        return "pdb"
-    elif cif_count > 0 and pdb_count == 0:
-        return "cif"
-    else:
-        return None

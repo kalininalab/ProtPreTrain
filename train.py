@@ -145,14 +145,11 @@ from step.data.transforms import SequenceOnly, graph_transforms
 from step.models import DenoiseModel
 from step.utils import KeepCheckpoints, device_batch, mlflow_logger, progress_bar, read_kept
 
-# Explicitly specify the process group backend if you choose to
-
 torch.set_float32_matmul_precision("medium")
 torch.multiprocessing.set_sharing_strategy("file_system")
 pl.seed_everything(args.seed)
 config = vars(args)
-# Hyperparameters reach MLflow through model.hparams (DenoiseModel saves every CLI arg via **kwargs); logging
-# vars(args) as well would conflict wherever the model adjusts a value, e.g. pe_dim=0 for --pe none
+# hparams reach MLflow through model.hparams only: logging vars(args) too conflicts where the model adjusts a value (pe_dim=0)
 resume = args.resume
 run_id_file = os.path.join(args.ckpt_dir, "mlflow_run_id") if args.ckpt_dir else None
 if resume == "auto":
@@ -170,8 +167,7 @@ if run_id_file and pl.utilities.rank_zero_only.rank == 0:
         f.write(logger.run_id)
 masktype_transform = {"normal": MaskType, "ankh": MaskTypeAnkh, "bert": MaskTypeBERT}
 
-# Graph + PE are built after PosNoise by default, so connectivity carries no information about the noise target.
-# At load time RandomWalkPE stays on CPU: CUDA can't be initialised in forked dataloader workers.
+# graph + PE after PosNoise (connectivity must not leak the noise target); load-time PE stays on CPU: no CUDA in forked workers
 graph = graph_transforms(args.radius, args.pe, args.walk_length, cuda=args.clean_graph)
 pre_transforms = [pyg.transforms.Center(), pyg.transforms.NormalizeRotation()]
 if args.unmasked_frac and args.masktype != "normal":
@@ -179,7 +175,7 @@ if args.unmasked_frac and args.masktype != "normal":
 mask_kwargs = {"unmasked_frac": args.unmasked_frac} if args.unmasked_frac else {}
 transforms = [PosNoise(args.posnoise), masktype_transform[args.masktype](args.maskfrac, **mask_kwargs)]
 if args.sequence_only:
-    # Load-time rather than pre_transform, so existing processed chunks don't need reprocessing
+    # load-time, so existing processed chunks stay valid
     transforms.insert(0, SequenceOnly())
 if args.clean_graph:
     pre_transforms += graph
@@ -215,16 +211,14 @@ datamodule = FoldCompDataModule(
     length_bucketing=args.length_bucketing,
 )
 
-# Best checkpoint by held-out loss when there is a val split (train loss can't show overfitting), saved after each
-# validation; otherwise by train loss at epoch end
+# best by held-out loss when there is a val split, else by train loss
 checkpoint = pl.callbacks.ModelCheckpoint(
     monitor="val/loss" if args.val_size else "train/loss",
     mode="min",
     dirpath=ckpt_dir,
     save_on_train_epoch_end=not args.val_size,
 )
-# Latest state, overwritten in place: what --resume auto restarts from. ModelCheckpoint takes one trigger, and with
-# every_n_train_steps alone it never saves at epoch end, so the step-based refresh is a second callback.
+# what --resume auto restarts from; a second callback below because one ModelCheckpoint takes a single trigger
 latest = [
     pl.callbacks.ModelCheckpoint(
         dirpath=ckpt_dir, filename="last", save_on_train_epoch_end=True, enable_version_counter=False
@@ -247,7 +241,6 @@ callbacks = [
     pl.callbacks.RichModelSummary(),
 ]
 if args.keep_ckpt_steps:
-    # Pretraining-dynamics study: probe these checkpoints downstream (scripts/benchmark.py dynamics)
     callbacks.append(KeepCheckpoints(ckpt_dir, args.keep_ckpt_steps, window=args.keep_ckpt_window * accumulate))
 trainer = pl.Trainer(
     accelerator="auto",
@@ -258,18 +251,17 @@ trainer = pl.Trainer(
     precision="bf16-mixed" if torch.cuda.is_available() else "32-true",
     strategy="auto",
     devices="auto",
-    # the dynamic batch sampler shards across ranks itself
+    # the batch samplers shard across ranks themselves
     use_distributed_sampler=not (args.batch_sampling or args.length_bucketing),
     num_nodes=args.num_nodes,
     callbacks=callbacks,
     logger=logger,
     limit_val_batches=1.0 if args.val_size else 0,
-    # profiler="pytorch"
 )
 start = time.time()
 trainer.fit(model, datamodule=datamodule, ckpt_path=resume)
 train_time = time.time() - start
-# Pretraining compute for reporting; params are counted after fit because the model has lazy layers
+# params counted after fit: the model has lazy layers
 if trainer.is_global_zero:
     compute = {
         "num_params": sum(p.numel() for p in model.parameters()),

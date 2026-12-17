@@ -1,12 +1,7 @@
-import multiprocessing
 import os
-import shutil
-import subprocess
-import time
 from functools import lru_cache
-from math import floor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List, Optional
 
 import foldcomp
 import h5py
@@ -83,7 +78,7 @@ class FoldCompDataset(Dataset):
 
     def process_chunk(self, start_num: int, end_num: int):
         """Process a single chunk of the database. This is done in parallel."""
-        # One thread per joblib worker. Not set in __init__, since that would also pin the training process
+        # not in __init__: that would also pin the training process
         torch.set_num_threads(1)
         data_dict = {}
         db = _open_db(self.raw_paths[0])
@@ -154,17 +149,9 @@ class FoldCompDataset(Dataset):
         filename = self._chunk_name(idx // self.chunk_size * self.chunk_size)
         with h5py.File(filename, "r") as h5py_file:
             group = h5py_file[f"data_{idx}"]
-            data = {}
-            for k, v in group.items():
-                if isinstance(v, h5py.Dataset):
-                    if v.shape == ():
-                        data[k] = str(v[()], "utf-8")
-                    else:
-                        data[k] = torch.from_numpy(v[:])
-                else:
-                    data[k] = v
-            data = Data.from_dict(data)
-            return data
+            return Data.from_dict(
+                {k: str(v[()], "utf-8") if v.shape == () else torch.from_numpy(v[:]) for k, v in group.items()}
+            )
 
     def _open_packed(self):
         """(offsets, residue types, coordinates) memory maps written by scripts/pack_data.py, or False without them."""
@@ -195,16 +182,19 @@ class DownstreamDataset(InMemoryDataset):
         # Parallel finetune jobs would otherwise process the same files at once; one does, the rest wait and load
         with FileLock(os.path.join(self.root, f".{processed_name}.lock")):
             super().__init__(self.root, transform, pre_transform, pre_filter)
-        # weights_only=False is required: these archives hold pickled PyG Data
-        # objects, and torch>=2.6 defaults weights_only=True, which refuses them.
+        # pickled PyG Data objects: torch>=2.6 refuses them with the default weights_only=True
         self.data, self.slices = torch.load(self.processed_paths[self.splits[split]], weights_only=False)
+
+    @property
+    def hint(self) -> str:
+        """What to run to get the raw files."""
+        return f"Fetch them with `python scripts/download_downstream.py {Path(self.root).name}`."
 
     def download(self):
         """Downstream datasets are not downloaded implicitly: their raw files are fetched and verified by a script."""
         missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
         raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            f"Fetch them with `python scripts/download_downstream.py {Path(self.root).name}`."
+            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n" + self.hint
         )
 
     @property
@@ -252,7 +242,6 @@ class FluorescenceDataset(DownstreamDataset):
         ]
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
-        # df["primary"] = "M" + df["primary"]
         ps = ProtStructure(self.raw_paths[3])
         orig_sequence = ps.get_sequence()
         orig_graph = Data(**ps.get_graph())
@@ -291,8 +280,7 @@ class StabilityDataset(DownstreamDataset):
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
         data_list = []
-        # The TAPE train split reuses ~1.5k ids for 2-3 different designs (different sequences and scores) while the
-        # structure DB holds one structure per id, so each structure takes the row whose sequence matches it
+        # TAPE's train split reuses ~1.5k ids for different designs; the DB has one structure per id, so take the row whose sequence matches
         rows = {name: group for name, group in df.groupby("id", sort=False)}
 
         with foldcomp.open(self.raw_paths[3], ids=list(rows)) as db:
@@ -349,6 +337,34 @@ class HomologyDataset(DownstreamDataset):
         return data_list
 
 
+class CaH5Dataset(DownstreamDataset):
+    """Records with a ``sequence`` and CA coordinates in ``raw_paths[3]`` (an HDF5 keyed by ``_key``)."""
+
+    def _key(self, row) -> str:
+        return row.id
+
+    def _y(self, row) -> torch.Tensor:
+        return torch.tensor(row.y, dtype=torch.float32)
+
+    def _extra(self, row) -> dict:
+        return {}
+
+    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
+        with h5py.File(self.raw_paths[3], "r") as h5:
+            ca = {key: torch.from_numpy(h5[key][()]) for key in df.apply(self._key, axis=1).unique()}
+        return [
+            Data(
+                x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
+                pos=ca[self._key(row)].clone(),
+                y=self._y(row),
+                seq=row.sequence,
+                id=row.id,
+                **self._extra(row),
+            )
+            for row in tqdm(df.itertuples(), total=len(df))
+        ]
+
+
 class DeepLocDataset(DownstreamDataset):
     """Subcellular localization, 10 classes (DeepLoc 1.0), on AlphaFold structures.
 
@@ -388,14 +404,7 @@ class DeepLocDataset(DownstreamDataset):
         """Files that have to be present in the raw directory."""
         return ["deeploc_train.json", "deeploc_valid.json", "deeploc_test.json", "deeploc_structures.h5"]
 
-    def download(self):
-        """Raw files are built by a script, from public sources."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_deeploc.py` (downloads DeepLoc, the PEER split and the ~3 GB "
-            "afdb_swissprot_v4 foldcomp database)."
-        )
+    hint = "Build them with `python scripts/build_deeploc.py` (downloads DeepLoc, the PEER split and the ~3 GB afdb_swissprot_v4 foldcomp database)."
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
         data_list = []
@@ -413,7 +422,7 @@ class DeepLocDataset(DownstreamDataset):
         return data_list
 
 
-class MeltomeDataset(DownstreamDataset):
+class MeltomeDataset(CaH5Dataset):
     """Melting temperature (deg C) of natural proteins, Meltome Atlas as processed for PLMSommelier (arXiv:2608.12090): its sequences, labels and random 70/10/20 split.
 
     Data: Jarzab et al., "Meltome atlas - thermal proteome stability across the tree of life", Nat Methods 17:495
@@ -430,28 +439,7 @@ class MeltomeDataset(DownstreamDataset):
         """Files that have to be present in the raw directory."""
         return ["meltome_train.json", "meltome_valid.json", "meltome_test.json", "meltome_structures.h5"]
 
-    def download(self):
-        """Raw files are built by a script, from public sources."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_meltome.py` (downloads the HF split and ~20k AlphaFold models)."
-        )
-
-    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
-        data_list = []
-        with h5py.File(self.raw_paths[3], "r") as h5:
-            for row in tqdm(df.itertuples(), total=len(df)):
-                data_list.append(
-                    Data(
-                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
-                        pos=torch.from_numpy(h5[row.id][()]),
-                        y=torch.tensor(row.y, dtype=torch.float32),
-                        seq=row.sequence,
-                        id=row.id,
-                    )
-                )
-        return data_list
+    hint = "Build them with `python scripts/build_meltome.py` (downloads the HF split and ~20k AlphaFold models)."
 
 
 class MeltomeSpeciesDataset(MeltomeDataset):
@@ -475,7 +463,7 @@ class MeltomeSpeciesDataset(MeltomeDataset):
         return data_list
 
 
-class TsuboyamaDataset(DownstreamDataset):
+class TsuboyamaDataset(CaH5Dataset):
     """Folding stability of 64 small domains' substitution variants (Tsuboyama et al. 2023, as curated by ProteinGym).
 
     The proteins and the random 70/20/10 split are PLMSommelier's (arXiv:2608.12090). ``scripts/build_tsuboyama.py``
@@ -492,30 +480,16 @@ class TsuboyamaDataset(DownstreamDataset):
         """Files that have to be present in the raw directory."""
         return [f"{self.name}_{split}.json" for split in ("train", "valid", "test")] + [f"{self.name}_structures.h5"]
 
-    def download(self):
-        """Raw files are built by a script, from public sources."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            f"Build them with `python scripts/build_{self.name}.py` (downloads PLMSommelier's table and the structures)."
-        )
+    @property
+    def hint(self) -> str:
+        """What to run to get the raw files."""
+        return f"Build them with `python scripts/build_{self.name}.py` (downloads PLMSommelier's table and the structures)."
 
-    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
-        data_list = []
-        with h5py.File(self.raw_paths[3], "r") as h5:
-            ca = {source: torch.from_numpy(h5[source][()]) for source in df["source"].unique()}
-        for row in tqdm(df.itertuples(), total=len(df)):
-            data_list.append(
-                Data(
-                    x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
-                    pos=ca[row.source].clone(),
-                    y=torch.tensor(row.y, dtype=torch.float32),
-                    seq=row.sequence,
-                    id=row.id,
-                    source=row.source,
-                )
-            )
-        return data_list
+    def _key(self, row) -> str:
+        return row.source
+
+    def _extra(self, row) -> dict:
+        return {"source": row.source}
 
 
 class GB1Dataset(TsuboyamaDataset):
@@ -528,7 +502,7 @@ class GB1Dataset(TsuboyamaDataset):
     name = "gb1"
 
 
-class DeepLoc2Dataset(DownstreamDataset):
+class DeepLoc2Dataset(CaH5Dataset):
     """Subcellular localization of DeepLoc 2.0 proteins: ``y`` is the 0/1 vector of 10 locations (multi-label).
 
     The proteins, labels and split are PLMSommelier's (arXiv:2608.12090). ``scripts/build_deeploc2.py`` makes the raw
@@ -543,31 +517,10 @@ class DeepLoc2Dataset(DownstreamDataset):
         """Files that have to be present in the raw directory."""
         return [f"deeploc2_{split}.json" for split in ("train", "valid", "test")] + ["deeploc2_structures.h5"]
 
-    def download(self):
-        """Raw files are built by a script, from public sources."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_deeploc2.py` (downloads PLMSommelier's tables and ~28k AlphaFold models)."
-        )
+    hint = "Build them with `python scripts/build_deeploc2.py` (downloads PLMSommelier's tables and ~28k AlphaFold models)."
 
-    def _label(self, row) -> torch.Tensor:
+    def _y(self, row) -> torch.Tensor:
         return torch.tensor(row.labels, dtype=torch.float32)
-
-    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
-        data_list = []
-        with h5py.File(self.raw_paths[3], "r") as h5:
-            for row in tqdm(df.itertuples(), total=len(df)):
-                data_list.append(
-                    Data(
-                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
-                        pos=torch.from_numpy(h5[row.id][()]),
-                        y=self._label(row),
-                        seq=row.sequence,
-                        id=row.id,
-                    )
-                )
-        return data_list
 
 
 class DeepLoc2BinDataset(DeepLoc2Dataset):
@@ -580,11 +533,11 @@ class DeepLoc2BinDataset(DeepLoc2Dataset):
         """The raw files are DeepLoc2Dataset's, not a second copy."""
         return os.path.join(DeepLoc2Dataset.root, "raw")
 
-    def _label(self, row) -> torch.Tensor:
+    def _y(self, row) -> torch.Tensor:
         return torch.tensor(int(row.membrane))
 
 
-class Scope40FoldDataset(DownstreamDataset):
+class Scope40FoldDataset(CaH5Dataset):
     """SCOPe 2.08 fold (1257 classes) of an ASTRAL 40% domain; PLMSommelier's labels and random 80/10/10 split.
 
     ``scripts/build_scope40.py`` makes the raw files: one json of records (``id`` SCOPe domain id, ``fold``,
@@ -604,28 +557,10 @@ class Scope40FoldDataset(DownstreamDataset):
         """Both label variants read the fold dataset's raw files."""
         return os.path.join(Scope40FoldDataset.root, "raw")
 
-    def download(self):
-        """Raw files are built by a script, from public sources."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "Build them with `python scripts/build_scope40.py` (downloads PLMSommelier's table and ASTRAL's domains)."
-        )
+    hint = "Build them with `python scripts/build_scope40.py` (downloads PLMSommelier's table and ASTRAL's domains)."
 
-    def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
-        data_list = []
-        with h5py.File(self.raw_paths[3], "r") as h5:
-            for row in tqdm(df.itertuples(), total=len(df)):
-                data_list.append(
-                    Data(
-                        x=torch.tensor([aminoacids(aa, "code") for aa in row.sequence]),
-                        pos=torch.from_numpy(h5[row.id][()]),
-                        y=torch.tensor(int(getattr(row, self.label))),
-                        seq=row.sequence,
-                        id=row.id,
-                    )
-                )
-        return data_list
+    def _y(self, row) -> torch.Tensor:
+        return torch.tensor(int(getattr(row, self.label)))
 
 
 class Scope40SuperfamilyDataset(Scope40FoldDataset):
@@ -681,14 +616,7 @@ class DTIDataset(DownstreamDataset):
             "dti_db.dbtype",
         ]
 
-    def download(self):
-        """Unlike the other downstream datasets, DTI has nowhere to come from."""
-        missing = [f for f in self.raw_file_names if not os.path.exists(os.path.join(self.raw_dir, f))]
-        raise FileNotFoundError(
-            f"{type(self).__name__}: missing raw files in {self.raw_dir}: {', '.join(missing)}\n"
-            "DTI has no pinned source: the W&B collection rindti/dti/dti_dataset holds no versions, so these files "
-            "have to come from an existing copy."
-        )
+    hint = "DTI has no pinned source: the W&B collection rindti/dti/dti_dataset holds no versions, so these files have to come from an existing copy."
 
     def _prepare_data(self, df: pd.DataFrame) -> List[Data]:
         data_list = []

@@ -1,6 +1,5 @@
 import argparse
 import json
-import warnings
 
 import lightning.pytorch as pl
 import torch
@@ -24,7 +23,6 @@ from step.data.datamodules import DTIDataModule
 from step.models import ClassificationModel, DTIModel, HomologyModel, RegressionModel
 from step.utils import mlflow_logger, progress_bar
 
-# Ignore all deprecation warnings
 torch.set_float32_matmul_precision("medium")
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -116,7 +114,7 @@ parser.add_argument(
 )
 parser.add_argument("--summary_json", type=str, default=None, help="Write the test metrics here as JSON")
 config = parser.parse_args()
-# PLMSommelier's tasks have no head here: their metrics come from scripts/paper_probe.py on the embedding cache
+# no head here: their metrics come from scripts/paper_probe.py
 PAPER_ONLY = ["gb1", "deeploc2", "deeploc2_bin", "scope40_fold", "scope40_superfamily"]
 if config.embed_only and not config.embed_cache:
     parser.error("--embed_only needs --embed_cache")
@@ -188,7 +186,7 @@ trainer = pl.Trainer(
     max_epochs=config.max_epochs,
     logger=logger,
     callbacks=[
-        # Per-run directory: concurrent jobs sharing one would overwrite each other's identically named checkpoints
+        # per-run directory: concurrent jobs would overwrite each other's checkpoints
         pl.callbacks.ModelCheckpoint(monitor="val/loss", mode="min", dirpath=f"checkpoints/{logger.run_id}"),
         progress_bar(),
         pl.callbacks.RichModelSummary(),

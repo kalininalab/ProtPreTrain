@@ -41,7 +41,7 @@ pre-commit install
 pre-commit run --all-files
 ```
 
-Tests live in `tests/test_smoke.py`; `test.py` and `test*.ipynb` are scratch/benchmark files, not tests.
+Tests live in `tests/test_smoke.py`; `test*.ipynb` are scratch notebooks, not tests.
 `tests/snapshots/baseline.pt` pins seeded training losses/outputs for each model config — a deliberate change to
 the model or loss means deleting it and rerunning `pytest` to regenerate. `interrogate` in pre-commit rejects
 commits below 80% docstring coverage, so new public functions/classes need a docstring.

@@ -15,7 +15,7 @@ from .transformer import PairBiasTransformer
 
 
 class RedrawProjection:
-    """Used for performer stuff"""
+    """Periodically redraws the performer attention projections."""
 
     def __init__(self, model: torch.nn.Module, redraw_interval: int = None):
         self.model = model
@@ -155,7 +155,7 @@ class DenoiseModel(LightningModule):
                 attn_type=attn_type,
                 attn_kwargs={"dropout": dropout},
                 norm=norm,
-                # per residue: PyG's LayerNorm default ("graph") normalises over the whole protein
+                # PyG's LayerNorm default ("graph") normalises over the whole protein
                 norm_kwargs={"mode": "node"} if norm == "layer_norm" else None,
             )
             self.convs.append(conv)
@@ -171,7 +171,6 @@ class DenoiseModel(LightningModule):
             self.noise_pred = SimpleMLP(hidden_dim, hidden_dim, 3, dropout)
         self.type_pred = SimpleMLP(hidden_dim, hidden_dim, 20, dropout)
         self.aggr = pyg.nn.aggr.MeanAggregation()
-        # predict_step also returns every layer's pooled embedding as ``layer_x`` (finetune.py --layer)
         self.layer_embeddings = False
         self.redraw_projection = RedrawProjection(
             self.convs, redraw_interval=1000 if attn_type == "performer" and arch == "gps" else None
@@ -212,7 +211,6 @@ class DenoiseModel(LightningModule):
 
     def forward(self, batch: Data) -> Data:
         """Return updated batch with noise and node type predictions."""
-        # Copy so the input batch (long x) is not mutated in place with float embeddings.
         batch = batch.clone()
         self.redraw_projection.redraw_projections()
         edge_attr = self.edge_features(batch)
@@ -280,7 +278,6 @@ class DenoiseModel(LightningModule):
                 optim, warmup_steps=10000, start_lr=1e-5, max_lr=self.lr, min_lr=1e-7, cycle_len=100000
             )
         else:
-            # One warmup + cosine decay spanning exactly the run, whatever its length
             total = int(self.trainer.estimated_stepping_batches)
             warmup = max(1, int(self.hparams.warmup_frac * total))
             scheduler = WarmUpCosineLR(

@@ -72,8 +72,7 @@ class Block(torch.nn.Module):
 
         q, k, v = self.qkv(self.attn_norm(x)).chunk(3, dim=-1)
         q, k, v = dense(self.q_norm(q)), dense(self.k_norm(k)), dense(v)
-        # A float bias rules out flash attention; without this torch may fall back to the kernel that stores the
-        # whole L x L attention matrix in every layer
+        # a float bias rules out flash attention; pin the kernel that does not store the L x L matrix per layer
         kernel = sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION) if x.is_cuda else nullcontext()
         with kernel:
             attn = F.scaled_dot_product_attention(q, k, v, bias, self.dropout if self.training else 0.0)
@@ -114,18 +113,18 @@ class PairBiasTransformer(torch.nn.Module):
         batch, length = valid.shape
         residues = pos.size(1)
         num_registers = self.registers.size(0)
-        # the matrix-product form is several times faster on GPU; precise enough for centred coordinates in fp32
+        # matmul form: several times faster on GPU, precise enough for centred fp32 coordinates
         with torch.autocast(pos.device.type, enabled=False):
             dist = torch.cdist(pos, pos, compute_mode="use_mm_for_euclid_dist")
         index = torch.arange(residues, device=pos.device)
         separation = (index[None, :] - index[:, None]).clamp(-MAX_SEPARATION, MAX_SEPARATION) + MAX_SEPARATION
         pairs = self.dist_bias(torch.bucketize(dist, self.dist_edges)) + self.sep_bias(separation)
 
-        # one copy, already in the attention's precision and layout (the efficient kernel wants it contiguous)
+        # one contiguous copy in the attention's precision
         bias = pairs.new_zeros((batch, self.heads, length, length), dtype=dtype)
         end = num_registers + residues
         bias[:, :, num_registers:end, num_registers:end] = pairs.permute(0, 3, 1, 2)
-        # padding is only ever masked as a key, so every query row keeps the registers and no row is all -inf
+        # padding is masked as a key only, so no query row is all -inf
         return bias.masked_fill_(~valid[:, None, None, :], float("-inf"))
 
     def forward(self, x: torch.Tensor, batch: Data, layers: list | None = None) -> torch.Tensor:
@@ -141,7 +140,7 @@ class PairBiasTransformer(torch.nn.Module):
 
         pos, mask = to_dense_batch(batch.pos, node_batch)
         graphs, num_registers = mask.size(0), self.registers.size(0)
-        # the memory-efficient attention kernel wants the length aligned
+        # memory-efficient attention needs the length aligned to 8
         length = -(-(num_registers + mask.size(1)) // 8) * 8
         valid = mask.new_zeros(graphs, length)
         valid[:, :num_registers] = True
@@ -152,8 +151,7 @@ class PairBiasTransformer(torch.nn.Module):
         tokens = x.new_empty(is_residue.size(0), x.size(1))
         tokens[is_residue] = x
         tokens[~is_residue] = self.registers.repeat(graphs, 1).to(x.dtype)
-        # in the autocast precision from the start: autocast would otherwise make, and keep for backward, a
-        # low-precision copy of the bias in every layer
+        # autocast precision up front: otherwise every layer keeps its own low-precision copy for backward
         dtype = torch.get_autocast_dtype(x.device.type) if torch.is_autocast_enabled(x.device.type) else x.dtype
         bias = self.pair_bias(pos, valid, dtype)
 

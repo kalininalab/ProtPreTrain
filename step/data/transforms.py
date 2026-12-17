@@ -50,14 +50,11 @@ class RandomWalkPE(BaseTransform):
 class PosNoise(BaseTransform):
     """Add Gaussian noise to the coordinates of the nodes in a graph."""
 
-    def __init__(self, sigma: float = 0.5, plddt_dependent: bool = False):
+    def __init__(self, sigma: float = 0.5):
         self.sigma = sigma
-        self.plddt_dependent = plddt_dependent
 
     def forward(self, batch) -> torch.Tensor:
         noise = torch.randn_like(batch.pos) * self.sigma
-        if self.plddt_dependent:
-            noise *= 2 - batch.plddt.unsqueeze(-1) / 100
         batch.pos += noise
         batch.noise = noise
         return batch
@@ -75,7 +72,7 @@ class MaskType(BaseTransform):
 
     def forward(self, batch) -> torch.Tensor:
         mask = torch.rand_like(batch.x, dtype=torch.float32) < self.prob
-        # drawn only when used, so the default leaves the random stream of old runs unchanged
+        # drawn only when used: the default keeps old runs' random stream
         if self.unmasked_frac and torch.rand(()) < self.unmasked_frac:
             mask[:] = False
         batch.orig_x = batch.x.clone()
@@ -97,11 +94,8 @@ class MaskTypeAnkh(BaseTransform):
     def forward(self, batch) -> torch.Tensor:
         N = batch.x.size(0)
         n = int(N * self.prob)
-        # Store as a boolean mask, not an index tensor: PyG concatenates custom
-        # attributes without adding node offsets, so per-graph indices silently
-        # point into the wrong graph once a batch is collated.
+        # boolean mask, not indices: PyG collates custom attributes without node offsets
         bool_mask = torch.zeros(N, dtype=torch.bool)
-        # One node per class, classes visited in shuffled order.
         num_picked = 0
         for cls in torch.randperm(20):
             if num_picked >= n:
@@ -110,7 +104,6 @@ class MaskTypeAnkh(BaseTransform):
             if idx.numel() > 0:
                 bool_mask[idx[torch.randint(idx.numel(), ())]] = True
                 num_picked += 1
-        # Fill any remaining quota uniformly from the unmasked nodes.
         if num_picked < n:
             remaining = (~bool_mask).nonzero(as_tuple=False).flatten()
             bool_mask[remaining[torch.randperm(remaining.numel())[: n - num_picked]]] = True
@@ -130,18 +123,17 @@ class MaskTypeBERT(BaseTransform):
 
     def forward(self, batch) -> torch.Tensor:
         n = batch.x.size(0)
-        num_changed_nodes = int(n * self.pick_prob)  # 0.15 in BERT paper
-        num_masked_nodes = int(num_changed_nodes * self.mask_prob)  # 0.8 in BERT paper
-        num_mutated_nodes = int(num_changed_nodes * self.mut_prob)  # 0.1 in BERT paper
-        indices = torch.randperm(n)[:num_changed_nodes]  # All nodes that are changed in some way
-        # orig_x must stay full-length: training_step indexes it as orig_x[mask]
-        # (predict_all=False) or compares it against per-node logits (predict_all=True).
+        num_changed_nodes = int(n * self.pick_prob)
+        num_masked_nodes = int(num_changed_nodes * self.mask_prob)
+        num_mutated_nodes = int(num_changed_nodes * self.mut_prob)
+        indices = torch.randperm(n)[:num_changed_nodes]
+        # orig_x stays full-length: the losses index it as orig_x[mask] or compare it to per-node logits
         batch.orig_x = batch.x.clone()
         bool_mask = torch.zeros(n, dtype=torch.bool)
         bool_mask[indices] = True
         batch.mask = bool_mask
-        mask_indices = indices[:num_masked_nodes]  # All nodes that are masked
-        mut_indices = indices[num_masked_nodes : num_masked_nodes + num_mutated_nodes]  # All nodes that are mutated
+        mask_indices = indices[:num_masked_nodes]
+        mut_indices = indices[num_masked_nodes : num_masked_nodes + num_mutated_nodes]
         batch.x[mask_indices] = 20
         batch.x[mut_indices] = torch.randint_like(batch.x[mut_indices], low=0, high=20)
         return batch

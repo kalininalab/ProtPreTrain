@@ -13,7 +13,7 @@ import argparse
 import glob
 import os
 
-from mlflow.entities import Metric, Param, RunTag
+from mlflow.entities import Metric, Param
 from mlflow.tracking import MlflowClient
 
 SOURCE_TAG = "merge.source"  # "<source db path>:<source run id>" on every merged run

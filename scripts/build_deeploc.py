@@ -126,7 +126,6 @@ def read_peer(tar_path: Path) -> dict:
             buf = tar.extractfile(f"subcellular_localization/subcellular_localization_{split}.lmdb/data.mdb").read()
             records = dict(read_lmdb(buf))
             n = pickle.loads(records.pop(b"num_examples"))
-            # PEER's own pickles of plain dicts (str + int), from the URL above
             items = [pickle.loads(records[str(i).encode()]) for i in range(n)]
             assert len(records) == n, f"{split}: {len(records)} records, num_examples {n}"
             splits[split] = [(item["primary"], int(item["localization"])) for item in items]

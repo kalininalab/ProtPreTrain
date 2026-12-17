@@ -20,7 +20,6 @@ cd "$REPO"
 STORE="${1:?usage: job.sh <mlflow store | -> <command...>}"
 shift
 
-# The repo is mounted, not installed in the image
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
 
 # The container runs as our uid, which has no passwd entry in the image: getpass.getuser() (used by torch and
@@ -43,7 +42,6 @@ if [[ "$STORE" != "-" ]]; then
 fi
 export MLFLOW_DISABLE_AGENT_HINT=1
 
-# Condor captures stdout to a file
 export PYTHONUNBUFFERED=1
 export TQDM_MININTERVAL=30
 

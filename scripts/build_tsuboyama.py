@@ -19,15 +19,13 @@ are exactly where its sequence differs from the wild type.
 """
 
 import argparse
-import hashlib
-import json
 import zipfile
 from pathlib import Path
 
-import h5py
 import numpy as np
 import pandas as pd
 from build_deeploc import download  # same directory: pinned-hash downloader
+from rawio import write_raw
 
 from step.data.parsers import ProtStructure
 
@@ -56,7 +54,6 @@ def main():
     args = parser.parse_args()
     root = Path(args.root)
     raw = root / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
 
     df = pd.read_csv(download(ZENODO, root / "download" / "tsuboyama.csv", ZENODO_SHA256))
     df["split"] = df["split"].replace({"val": "valid"})
@@ -76,25 +73,14 @@ def main():
             struct = ProtStructure(z.read(name).decode())
             assert struct.get_sequence() == wt, f"{source}: the AlphaFold model's sequence is not the wild type"
             coords[source] = struct.get_coords().numpy().astype(np.float32)
-    out_h5 = raw / "tsuboyama_structures.h5"
-    with h5py.File(out_h5.with_name(out_h5.name + ".part"), "w") as h5:
-        for source, ca in sorted(coords.items()):
-            h5.create_dataset(source, data=ca)
-    out_h5.with_name(out_h5.name + ".part").replace(out_h5)
-    for split in ("train", "valid", "test"):
-        part = df[df["split"] == split]
-        recs = [
+    records = {
+        split: [
             {"id": r.ID, "source": r.source, "mutant": r.mutant, "y": float(r.label), "sequence": r.sequence}
-            for r in part.itertuples()
+            for r in df[df["split"] == split].itertuples()
         ]
-        print(f"{split:<6} {len(recs):>6}  score mean {part.label.mean():.2f} std {part.label.std():.2f}")
-        path = raw / f"tsuboyama_{split}.json"
-        path.with_name(path.name + ".part").write_text(json.dumps(recs))
-        path.with_name(path.name + ".part").replace(path)
-    for path in sorted(raw.iterdir()):
-        print(
-            f"{path}: {path.stat().st_size / 2**20:.1f} MiB  sha256 {hashlib.file_digest(open(path, 'rb'), 'sha256').hexdigest()}"
-        )
+        for split in ("train", "valid", "test")
+    }
+    write_raw(raw, "tsuboyama", records, coords)
 
 
 if __name__ == "__main__":

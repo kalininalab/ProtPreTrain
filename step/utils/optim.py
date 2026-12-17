@@ -4,9 +4,7 @@ import torch
 
 
 class WarmUpCosineLR(torch.optim.lr_scheduler._LRScheduler):
-    """
-    Warmup + Cosine LR. Uses number of steps rather than number of epochs.
-    """
+    """Warmup + cosine LR, counted in steps rather than epochs."""
 
     def __init__(
         self,
@@ -42,10 +40,7 @@ class WarmUpCosineLR(torch.optim.lr_scheduler._LRScheduler):
         """Calculates lr. Linear before `warmup_steps`, cosine between `max_lr` and `min_lr` after."""
         if self.step_count <= self.warmup_steps:
             return [self._get_warmup_lr() for _ in self.optimizer.param_groups]
-        # elif self.step_count >= self.warmup_steps + self.cycle_len:
-        #     return [self.min_lr for _ in self.optimizer.param_groups]
-        else:
-            return [self._get_cosine_lr() for _ in self.optimizer.param_groups]
+        return [self._get_cosine_lr() for _ in self.optimizer.param_groups]
 
     def step(self, epoch=None):
         """Updates number of steps, then same stuff."""
