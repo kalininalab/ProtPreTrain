@@ -90,8 +90,10 @@ class ProtStructure:
         self.parse_pdb(content)
 
     def parse_pdb(self, content: str) -> None:
-        """Parse the CA atoms of PDB text."""
+        """Parse the CA atoms of PDB text; of an NMR ensemble only the first model."""
         for line in content.splitlines():
+            if line.startswith("ENDMDL"):
+                break
             if line.startswith("ATOM") and line[12:16].strip() == "CA":
                 self.residues.append(Residue.from_pdb_line(line))
 

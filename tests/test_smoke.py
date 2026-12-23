@@ -1693,3 +1693,12 @@ def test_device_batch():
         device_batch(48, 192, 8, 11.0, 650e6)
     with pytest.raises(ValueError):
         device_batch(128, 512, 3, 79.2, 35e6)
+
+
+def test_nmr_ensemble_reads_first_model_only():
+    from step.data.parsers import ProtStructure
+
+    line = "ATOM  {:>5}  CA  ALA A{:>4}    {:8.3f}{:8.3f}{:8.3f}  1.00  0.00           C"
+    model = lambda k: [f"MODEL {k}"] + [line.format(i, i, i, k, 0) for i in (1, 2)] + ["ENDMDL"]  # noqa: E731
+    struct = ProtStructure("\n".join(["REMARK " + "x" * 600] + model(1) + model(2)))
+    assert len(struct) == 2 and struct.get_coords()[0, 1] == 1

@@ -4,6 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
+Purely computational academic ML research on public benchmark data: representation learning and property
+prediction. No wet lab, no protein or sequence design/generation, no pathogen or toxin work.
+
 STEP: self-supervised pretraining of a graph transformer on protein structures (AlphaFold DB via foldcomp),
 then frozen-embedding evaluation on downstream tasks. Everything is PyTorch Lightning + PyTorch Geometric.
 MLflow tracks experiments (params + metrics only); checkpoints and datasets are plain files on local disk.
@@ -117,8 +120,8 @@ other sources are sequence models and get `transform = pre_transform = None`.
   `rindti/dti/dti_dataset` holds no versions. Each has one processed `.pt` per split. Fluorescence is special: it has a single GFP structure and derives per-mutant graphs via
   `compute_edits`/`apply_edits` in `step/data/utils.py`. Homology has three test splits
   (fold/superfamily/family), which is why `HomologyModel.test_step` dispatches on `dataloader_idx`.
-- `DeepLocDataset` (10-class subcellular localization, `ClassificationModel(num_classes=10)`) is the exception to
-  the W&B route: `scripts/build_deeploc.py` builds its raw files (PEER's train/valid/test split of DeepLoc 1.0,
+- `DeepLocDataset` (10-class subcellular localization, `ClassificationModel(num_classes=10)`) is built locally
+  instead of downloaded: `scripts/build_deeploc.py` builds its raw files (PEER's train/valid/test split of DeepLoc 1.0,
   accessions recovered by sequence matching, AlphaFold structures from the `afdb_swissprot_v4` foldcomp DB stored as
   foldcomp bytes in `deeploc_structures.h5`). Proteins without an AlphaFold structure are left out. Its downloads are
   pinned in the build script, its outputs in `download_downstream.py`, which runs the build for `deeploc`.
@@ -126,6 +129,9 @@ other sources are sequence models and get `transform = pre_transform = None`.
   by `scripts/build_enzymeclass.py`, which needs `fastavro` in a throwaway env (`uv run --with`) and keeps one
   conformation per residue (ProteinShake lists alternates as extra residues); its test split is
   very imbalanced (EC 3 is 55%, EC 5-7 have 12/4/3 chains), so read MCC next to accuracy.
+- Baselines (`scripts/run_miae_overnight.py --backbones true`, `run_saprot.py`, `run_ohe.py`) embed with true full-atom backbones: `scripts/build_backbones.py`
+  writes `data/<ds>/backbones.pt` (keyed by sha1 of the CA bytes; `step/data/backbones.py:lookup`, datasets loaded with `processed_name="processed_raw"`),
+  `scripts/build_3di.py` the Foldseek 3Di tokens SaProt reads. `ProtStructure.parse_pdb` reads the first NMR model only (SCOPe40 once stacked them).
 - Heads use `LazySimpleMLP` (LazyLinear) so embedding dimension does not need to be known in advance.
 - `--random_init` (no-pretraining control) builds the checkpoint's architecture with weights seeded by
   `--random_init_seed` (not the head seed), then sets its BatchNorm running stats from `--bn_calib_batches` train
