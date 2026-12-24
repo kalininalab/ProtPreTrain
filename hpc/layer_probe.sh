@@ -13,6 +13,7 @@ case "$DATASET" in
     fluorescence | stability | gb1 | tsuboyama) TASK=regression TESTS="" ;;
     deeploc | scope40_fold | scope40_superfamily | enzymeclass) TASK=classification TESTS="" ;;
     homology) TASK=classification TESTS="--tests fold superfamily family" ;;
+    ec | go_bp | go_mf | go_cc) TASK=multilabel TESTS="" ;;
     *) echo "unknown dataset $DATASET" >&2; exit 2 ;;
 esac
 mkdir -p "$OUTDIR"
