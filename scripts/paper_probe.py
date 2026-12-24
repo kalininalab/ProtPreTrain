@@ -27,6 +27,29 @@ def multilabel_mcc(y_true, y_pred) -> float:
     return float(np.mean(np.nan_to_num(mccs)))
 
 
+def f1max(y_true, scores) -> float:
+    """CAFA's protein-centric F1max: the best over 101 thresholds of the F1 of per-protein precision and recall.
+
+    Precision averages over the proteins that have at least one term above the threshold, recall over all of them,
+    which is the definition DeepFRI, GearNet and the other GO/EC papers report.
+    """
+    truth = y_true > 0
+    positives = np.maximum(truth.sum(1), 1)
+    best = 0.0
+    for threshold in np.linspace(0, 1, 101):
+        predicted = scores >= threshold
+        counts = predicted.sum(1)
+        hits = (predicted & truth).sum(1)
+        covered = counts > 0
+        if not covered.any():
+            continue
+        precision = float(np.mean(hits[covered] / counts[covered]))
+        recall = float(np.mean(hits / positives))
+        if precision + recall > 0:
+            best = max(best, 2 * precision * recall / (precision + recall))
+    return best
+
+
 class PerLabelLogistic:
     """One balanced logistic regressor per column of a 0/1 label matrix (a label with one class in train: constant)."""
 
@@ -45,6 +68,13 @@ class PerLabelLogistic:
     def predict(self, x):
         """(n, labels) 0/1 predictions."""
         return np.stack([np.full(len(x), m) if isinstance(m, int) else m.predict(x) for m in self.models], axis=1)
+
+    def predict_proba(self, x):
+        """(n, labels) probabilities of the positive class, which F1max thresholds."""
+        return np.stack(
+            [np.full(len(x), float(m)) if isinstance(m, int) else m.predict_proba(x)[:, 1] for m in self.models],
+            axis=1,
+        )
 
 
 def zscore(train, *others):
@@ -82,15 +112,19 @@ def probe(train, val, test, task: str, standardize: bool = False, extra_tests: d
         name = "mcc"
     else:
         raise ValueError(f"task must be regression, classification or multilabel, not {task!r}")
+    splits = (("val", val), ("test", test), *((f"test_{n}", d) for n, d in extra_tests.items()))
+    extra_metric = (
+        {f"{split}/f1max": f1max(y, model.predict_proba(x)) for split, (x, y) in splits}
+        if task == "multilabel"
+        else {}
+    )
     return {
         "task": task,
-        "metric": name,
+        "metric": "f1max" if task == "multilabel" else name,
         "standardize": standardize,
         "n_train": len(train[1]),
-        **{
-            f"{split}/{name}": score(y, model.predict(x))
-            for split, (x, y) in (("val", val), ("test", test), *((f"test_{n}", d) for n, d in extra_tests.items()))
-        },
+        **{f"{split}/{name}": score(y, model.predict(x)) for split, (x, y) in splits},
+        **extra_metric,
     }
 
 

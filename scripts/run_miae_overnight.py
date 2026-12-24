@@ -61,6 +61,10 @@ DATASETS = {
     "scope40_fold": ("classification", ["train", "val", "test"], {}),
     "scope40_superfamily": ("classification", ["train", "val", "test"], {}),
     "enzymeclass": ("classification", ["train", "val", "test"], {}),
+    "ec": ("multilabel", ["train", "val", "test"], {}),
+    "go_mf": ("multilabel", ["train", "val", "test"], {}),
+    "go_bp": ("multilabel", ["train", "val", "test"], {}),
+    "go_cc": ("multilabel", ["train", "val", "test"], {}),
     "homology": (
         "classification",
         ["train", "val", "test_fold", "test_superfamily", "test_family"],
@@ -76,9 +80,13 @@ def log(msg: str):
 def dataset_class(name: str):
     from step.data.datasets import (
         DeepLocDataset,
+        ECDataset,
         EnzymeClassDataset,
         FluorescenceDataset,
         GB1Dataset,
+        GOBPDataset,
+        GOCCDataset,
+        GOMFDataset,
         HomologyDataset,
         Scope40FoldDataset,
         Scope40SuperfamilyDataset,
@@ -95,6 +103,10 @@ def dataset_class(name: str):
         "scope40_fold": Scope40FoldDataset,
         "scope40_superfamily": Scope40SuperfamilyDataset,
         "enzymeclass": EnzymeClassDataset,
+        "ec": ECDataset,
+        "go_mf": GOMFDataset,
+        "go_bp": GOBPDataset,
+        "go_cc": GOCCDataset,
         "homology": HomologyDataset,
     }[name]
 

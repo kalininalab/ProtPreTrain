@@ -19,10 +19,14 @@ from .datasets import (
     DeepLoc2Dataset,
     DeepLocDataset,
     DTIDataset,
+    ECDataset,
     EnzymeClassDataset,
     FluorescenceDataset,
     FoldCompDataset,
     GB1Dataset,
+    GOBPDataset,
+    GOCCDataset,
+    GOMFDataset,
     HomologyDataset,
     MeltomeDataset,
     MeltomeSpeciesDataset,
@@ -584,6 +588,30 @@ class DeepLoc2BinDataModule(DownstreamDataModule):
     """Predict whether a DeepLoc 2.0 protein is membrane-bound."""
 
     dataset_class = DeepLoc2BinDataset
+
+
+class ECDataModule(DownstreamDataModule):
+    """Predict the EC numbers of a PDB chain (multi-label)."""
+
+    dataset_class = ECDataset
+
+
+class GOMFDataModule(DownstreamDataModule):
+    """Predict the GO molecular-function terms of a PDB chain (multi-label)."""
+
+    dataset_class = GOMFDataset
+
+
+class GOBPDataModule(DownstreamDataModule):
+    """Predict the GO biological-process terms of a PDB chain (multi-label)."""
+
+    dataset_class = GOBPDataset
+
+
+class GOCCDataModule(DownstreamDataModule):
+    """Predict the GO cellular-component terms of a PDB chain (multi-label)."""
+
+    dataset_class = GOCCDataset
 
 
 class Scope40FoldDataModule(DownstreamDataModule):

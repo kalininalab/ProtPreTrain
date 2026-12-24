@@ -81,12 +81,15 @@ def build(channels: int, n_out: int):
 
 
 def score(task: str, y, pred):
-    """Validation metric: Pearson for regression, MCC for classification."""
+    """Validation metric: Pearson for regression, F1max for multi-label, MCC for classification."""
     import numpy as np
+    from paper_probe import f1max
     from sklearn.metrics import matthews_corrcoef
 
     if task == "regression":
         return float(np.corrcoef(np.ravel(y), np.ravel(pred))[0, 1])
+    if task == "multilabel":
+        return f1max(y, pred)
     return float(matthews_corrcoef(y, pred))
 
 
@@ -121,10 +124,13 @@ def main():
         data = {}
         for split in splits:
             ds = dataset_class(name)(split, processed_name="processed_raw")
-            data[split] = [(encode(d.seq), d.y.flatten()[0]) for d in ds]
+            keep = (lambda y: y.float()) if task == "multilabel" else (lambda y: y.flatten()[0])
+            data[split] = [(encode(d.seq), keep(d.y)) for d in ds]
         if task == "regression":
             data = {s: [(x, y.float()) for x, y in v] for s, v in data.items()}
             n_out, loss_fn = 1, torch.nn.MSELoss()
+        elif task == "multilabel":
+            n_out, loss_fn = len(data["train"][0][1]), torch.nn.BCEWithLogitsLoss()
         else:
             data = {s: [(x, y.long()) for x, y in v] for s, v in data.items()}
             n_out = 1 + max(int(y) for v in data.values() for _, y in v)
@@ -145,7 +151,12 @@ def main():
             with torch.no_grad():
                 preds = [net(x.to(device)).cpu() for x, _ in DataLoader(data["val"], 256, collate_fn=collate)]
             pred = torch.cat(preds)
-            pred = pred.squeeze(-1) if task == "regression" else pred.argmax(1)
+            if task == "regression":
+                pred = pred.squeeze(-1)
+            elif task == "multilabel":
+                pred = pred.sigmoid()
+            else:
+                pred = pred.argmax(1)
             val = score(task, torch.stack([y for _, y in data["val"]]).numpy(), pred.numpy())
             log(f"{name} epoch {epoch} val {val:.4f}")
             if val > best:

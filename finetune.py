@@ -8,9 +8,13 @@ from step.data import (
     DeepLoc2BinDataModule,
     DeepLoc2DataModule,
     DeepLocDataModule,
+    ECDataModule,
     EnzymeClassDataModule,
     FluorescenceDataModule,
     GB1DataModule,
+    GOBPDataModule,
+    GOCCDataModule,
+    GOMFDataModule,
     HomologyDataModule,
     MeltomeDataModule,
     MeltomeSpeciesDataModule,
@@ -46,6 +50,10 @@ parser.add_argument(
         "scope40_fold",
         "scope40_superfamily",
         "enzymeclass",
+        "ec",
+        "go_mf",
+        "go_bp",
+        "go_cc",
         "dti",
     ],
 )
@@ -115,7 +123,17 @@ parser.add_argument(
 parser.add_argument("--summary_json", type=str, default=None, help="Write the test metrics here as JSON")
 config = parser.parse_args()
 # no head here: their metrics come from scripts/paper_probe.py
-PAPER_ONLY = ["gb1", "deeploc2", "deeploc2_bin", "scope40_fold", "scope40_superfamily"]
+PAPER_ONLY = [
+    "gb1",
+    "deeploc2",
+    "deeploc2_bin",
+    "scope40_fold",
+    "scope40_superfamily",
+    "ec",
+    "go_mf",
+    "go_bp",
+    "go_cc",
+]
 if config.embed_only and not config.embed_cache:
     parser.error("--embed_only needs --embed_cache")
 if config.dataset in PAPER_ONLY and not config.embed_only:
@@ -158,6 +176,10 @@ data = {
     "scope40_fold": Scope40FoldDataModule,
     "scope40_superfamily": Scope40SuperfamilyDataModule,
     "enzymeclass": EnzymeClassDataModule,
+    "ec": ECDataModule,
+    "go_mf": GOMFDataModule,
+    "go_bp": GOBPDataModule,
+    "go_cc": GOCCDataModule,
     "dti": DTIDataModule,
 }[config.dataset](
     feature_extract_model=config.model,

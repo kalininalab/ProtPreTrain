@@ -570,6 +570,59 @@ class Scope40SuperfamilyDataset(Scope40FoldDataset):
     label = "superfamily"
 
 
+class ECDataset(CaH5Dataset):
+    """EC number of an experimental PDB chain: ``y`` is the 0/1 vector of 538 classes (multi-label).
+
+    DeepFRI's nrPDB-EC benchmark (Gligorijevic et al., Nat Commun 2021), the splits structure-pretraining papers
+    report F1max on, clustered at 95% sequence identity. ``scripts/build_go_ec.py`` makes the raw files.
+    """
+
+    root = "data/ec"
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return [f"ec_{split}.json" for split in ("train", "valid", "test")] + ["ec_structures.h5"]
+
+    hint = "Build them with `python scripts/build_go_ec.py --tasks ec` (downloads a 1 GB archive from Zenodo)."
+
+
+class GOMFDataset(CaH5Dataset):
+    """Gene Ontology molecular-function terms of an experimental PDB chain: 489 classes (multi-label).
+
+    DeepFRI's nrPDB-GO benchmark; the three ontologies share one structure file. ``scripts/build_go_ec.py``.
+    """
+
+    root = "data/go_mf"
+    ontology = "mf"
+
+    @property
+    def raw_dir(self) -> str:
+        """The structures and the other ontologies' labels live in one place, not a copy per ontology."""
+        return os.path.join("data/go", "raw")
+
+    @property
+    def raw_file_names(self):
+        """Files that have to be present in the raw directory."""
+        return [f"go_{self.ontology}_{split}.json" for split in ("train", "valid", "test")] + ["go_structures.h5"]
+
+    hint = "Build them with `python scripts/build_go_ec.py --tasks go` (downloads a 1.7 GB archive from Zenodo)."
+
+
+class GOBPDataset(GOMFDataset):
+    """Gene Ontology biological-process terms: 1,943 classes; the same chains and split as GOMFDataset."""
+
+    root = "data/go_bp"
+    ontology = "bp"
+
+
+class GOCCDataset(GOMFDataset):
+    """Gene Ontology cellular-component terms: 320 classes; the same chains and split as GOMFDataset."""
+
+    root = "data/go_cc"
+    ontology = "cc"
+
+
 class EnzymeClassDataset(DownstreamDataset):
     """Top-level enzyme class (EC 1-7) of experimental PDB chains: ProteinShake's EnzymeCommissionDataset.
 

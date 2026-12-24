@@ -69,9 +69,10 @@ def three_di(name: str, foldseek: Path, threads: int, only: set = None) -> dict:
                 out[fields[0].split(".pdb")[0]] = fields[2].strip()
     finally:
         shutil.rmtree(tmp)
-    missing = [k for k in keys if k not in out]  # no output line at all is a real failure
-    assert not missing, f"{name}: Foldseek returned nothing for {len(missing)} structures, e.g. {missing[:2]}"
-    bad = [k for k in keys if len(out[k]) != len(cache[k][0])]
+    missing = [k for k in keys if k not in out]  # Foldseek skips chains too short to describe
+    assert len(missing) < 0.001 * len(keys) + 1, f"{name}: Foldseek returned nothing for {len(missing)} structures"
+    assert all(len(cache[k][0]) < 20 for k in missing), f"{name}: Foldseek skipped a long chain, e.g. {missing[:2]}"
+    bad = [k for k in keys if len(out.get(k, "")) != len(cache[k][0])]
     for (
         k
     ) in bad:  # Foldseek could not read the chain (e.g. duplicated alternate-conformation atoms): all residues masked
