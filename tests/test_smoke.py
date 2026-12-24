@@ -1747,6 +1747,13 @@ def test_hf_layers_match_the_pooled_embedding_on_the_last_layer():
     n_layers, dim = 4, 6
     states = [torch.randn(1, len(seq) + 2, dim) for _ in range(n_layers + 1)]
 
+    class Tokens(dict):
+        """What a tokenizer really returns: a mapping that can also be moved to a device."""
+
+        def to(self, device):
+            """Stay put; the stub model ignores the ids anyway."""
+            return self
+
     class Pipe:
         """The parts of a feature-extraction pipeline that hf_embed and hf_layers use."""
 
@@ -1760,7 +1767,7 @@ def test_hf_layers_match_the_pooled_embedding_on_the_last_layer():
         def tokenizer(self, s, **kwargs):
             """Token ids are never read here, only handed back to the model."""
             assert kwargs == {"truncation": True, "max_length": 1024, "return_tensors": "pt"}
-            return {"input_ids": torch.zeros(1, len(s) + 2, dtype=torch.long)}
+            return Tokens(input_ids=torch.zeros(1, len(s) + 2, dtype=torch.long))
 
         def model(self, output_hidden_states=False, **inputs):
             """Stand-in for the encoder behind the pipeline."""
