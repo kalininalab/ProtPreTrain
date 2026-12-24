@@ -1736,3 +1736,55 @@ def test_geometry_embed_is_invariant_and_discriminative():
     assert other[0] == out[0]
     assert other[2] < out[2] / 2
     assert other[4] > out[4]
+
+
+def test_hf_layers_match_the_pooled_embedding_on_the_last_layer():
+    import torch
+
+    from step.data.datamodules import hf_embed, hf_layers
+
+    seq = "MKTAYIAK"
+    n_layers, dim = 4, 6
+    states = [torch.randn(1, len(seq) + 2, dim) for _ in range(n_layers + 1)]
+
+    class Pipe:
+        """The parts of a feature-extraction pipeline that hf_embed and hf_layers use."""
+
+        device = "cpu"
+
+        def __call__(self, s, tokenize_kwargs=None):
+            """The pipeline's own output: the last hidden state, special tokens included."""
+            assert tokenize_kwargs == {"truncation": True, "max_length": 1024}
+            return states[-1].tolist()
+
+        def tokenizer(self, s, **kwargs):
+            """Token ids are never read here, only handed back to the model."""
+            assert kwargs == {"truncation": True, "max_length": 1024, "return_tensors": "pt"}
+            return {"input_ids": torch.zeros(1, len(s) + 2, dtype=torch.long)}
+
+        def model(self, output_hidden_states=False, **inputs):
+            """Stand-in for the encoder behind the pipeline."""
+            assert output_hidden_states
+            return type("Out", (), {"hidden_states": states})
+
+    pipe = Pipe()
+    out = hf_layers(pipe, seq)
+    assert out.shape == (n_layers + 1, dim)
+    # the last row is what the pipeline-based path returns, so per-layer and pooled probes stay comparable
+    assert torch.allclose(out[-1], hf_embed(pipe, seq), atol=1e-6)
+    # BOS/EOS must be dropped from every layer, not just the last: the mean over all tokens differs
+    assert not torch.allclose(out[0], states[0].squeeze(0).mean(dim=0), atol=1e-4)
+    assert torch.allclose(out[0], states[0].squeeze(0)[1:-1].mean(dim=0), atol=1e-6)
+
+
+def test_layer_needs_a_model_source_that_has_layers():
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "finetune.py", "--dataset", "fluorescence", "--model_source", "ankh", "--layer", "3"],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode != 0
+    assert "--layer needs --model_source checkpoint or huggingface" in out.stderr

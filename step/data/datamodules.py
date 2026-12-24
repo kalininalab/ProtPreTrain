@@ -51,6 +51,18 @@ def hf_embed(pipe, seq: str) -> torch.Tensor:
     return torch.tensor(out).squeeze(0)[1:-1].mean(dim=0)
 
 
+def hf_layers(pipe, seq: str) -> torch.Tensor:
+    """Mean-pooled residue embedding of every hidden state, ``[n_layers + 1, d]``, cut and pooled as ``hf_embed``.
+
+    The pipeline returns the last hidden state only, so this calls the model behind it; the last row therefore
+    reproduces ``hf_embed``.
+    """
+    inputs = pipe.tokenizer(seq, truncation=True, max_length=1024, return_tensors="pt").to(pipe.device)
+    with torch.no_grad():
+        states = pipe.model(**inputs, output_hidden_states=True).hidden_states
+    return torch.stack([h.squeeze(0)[1:-1].mean(dim=0) for h in states]).float().cpu()
+
+
 GEOMETRY_FEATURES = (
     "n_res",
     "log_n_res",
@@ -545,7 +557,11 @@ class DownstreamDataModule(LightningDataModule):
             ds = getattr(self, split)
             data_list = []
             for i in tqdm(ds):
-                i.x = hf_embed(pipe, i.seq)
+                if self.layer is None:
+                    i.x = hf_embed(pipe, i.seq)
+                else:
+                    i.layers = hf_layers(pipe, i.seq)
+                    i.x = i.layers[-1]
                 data_list.append(i)
             self._assign_data(split, data_list)
 

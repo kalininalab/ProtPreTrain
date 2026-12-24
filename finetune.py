@@ -112,7 +112,7 @@ parser.add_argument(
     "--layer",
     type=int,
     default=None,
-    help="checkpoint: probe the pooled output of this GPS layer (0 = input embedding) instead of the last layer",
+    help="checkpoint or huggingface: probe the pooled output of this layer (0 = input embedding) instead of the last one",
 )
 parser.add_argument(
     "--embed_only",
@@ -138,8 +138,8 @@ if config.embed_only and not config.embed_cache:
     parser.error("--embed_only needs --embed_cache")
 if config.dataset in PAPER_ONLY and not config.embed_only:
     parser.error(f"--dataset {config.dataset} needs --embed_only (then scripts/paper_probe.py)")
-if config.layer is not None and config.model_source != "checkpoint":
-    parser.error("--layer needs --model_source checkpoint")
+if config.layer is not None and config.model_source not in ("checkpoint", "huggingface"):
+    parser.error("--layer needs --model_source checkpoint or huggingface")
 pl.seed_everything(config.seed)
 
 logger = mlflow_logger(config.experiment or config.dataset)
