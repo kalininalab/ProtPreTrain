@@ -57,7 +57,7 @@ parser.add_argument(
         "dti",
     ],
 )
-parser.add_argument("--model_source", type=str, choices=["checkpoint", "huggingface", "ankh", "prostt5"])
+parser.add_argument("--model_source", type=str, choices=["checkpoint", "huggingface", "ankh", "prostt5", "geometry"])
 parser.add_argument("--model", type=str, help="Local .ckpt path (checkpoint) or model name")
 parser.add_argument("--hidden_dim", type=int, default=512)
 parser.add_argument("--dropout", type=float, default=0.2)

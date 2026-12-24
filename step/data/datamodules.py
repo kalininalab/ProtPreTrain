@@ -51,6 +51,51 @@ def hf_embed(pipe, seq: str) -> torch.Tensor:
     return torch.tensor(out).squeeze(0)[1:-1].mean(dim=0)
 
 
+GEOMETRY_FEATURES = (
+    "n_res",
+    "log_n_res",
+    "radius_of_gyration",
+    "rg_over_cbrt_n",
+    "contact_density_8A",
+    "relative_contact_order",
+    "end_to_end",
+    "gyration_axis_1",
+    "gyration_axis_2",
+    "gyration_axis_3",
+)
+
+
+def geometry_embed(pos: torch.Tensor) -> torch.Tensor:
+    """Ten size-and-shape descriptors of a CA trace, as a no-pre-training control for the structure side.
+
+    Every feature is invariant to rotation and translation and needs no learning, so a probe that scores well on
+    these alone is reading protein size and compactness rather than anything a pretrained encoder contributed.
+    """
+    pos = pos.float()
+    n = pos.shape[0]
+    centred = (pos - pos.mean(0)).double()  # sqrt of a near-zero eigenvalue is ill-conditioned in float32
+    eig = torch.linalg.eigvalsh(centred.T @ centred / max(n, 1)).clamp(min=0)
+    distances = torch.cdist(pos, pos)
+    contacts = (distances < 8.0).float().fill_diagonal_(0)
+    total = contacts.sum()
+    index = torch.arange(n, dtype=torch.float32)
+    separation = (index[:, None] - index[None, :]).abs()
+    return torch.tensor(
+        [
+            float(n),
+            float(np.log(max(n, 1))),
+            float(eig.sum().sqrt()),
+            float(eig.sum().sqrt() / max(n, 1) ** (1 / 3)),
+            float(total / max(n, 1)),
+            float((contacts * separation).sum() / total.clamp(min=1) / max(n, 1)),
+            float((pos[0] - pos[-1]).norm()) if n > 1 else 0.0,
+            float(eig[0].sqrt()),
+            float(eig[1].sqrt()),
+            float(eig[2].sqrt()),
+        ]
+    )
+
+
 class FoldCompDataModule(LightningDataModule):
     """Base data module, contains all the datasets for train, val and test."""
 
@@ -224,6 +269,9 @@ class DownstreamDataModule(LightningDataModule):
                 hparams.get("walk_length", self.walk_length),
             )
             transform = T.Compose(transform)
+        elif self.feature_extract_model_source == "geometry":
+            pre_transform = T.Compose([T.Center(), T.NormalizeRotation()])
+            transform = None
         else:
             pre_transform = None
             transform = None
@@ -430,6 +478,8 @@ class DownstreamDataModule(LightningDataModule):
             self._embed_with_ankh(splits)
         elif self.feature_extract_model_source == "prostt5":
             self._embed_with_prostt5(splits)
+        elif self.feature_extract_model_source == "geometry":
+            self._embed_with_geometry(splits)
         else:
             raise ValueError(f"Unknown feature extract model source {self.feature_extract_model_source}")
 
@@ -478,6 +528,14 @@ class DownstreamDataModule(LightningDataModule):
                     if self.layer is not None:
                         k.layers = batch.layer_x[i]
                     data_list.append(k)
+            self._assign_data(split, data_list)
+
+    def _embed_with_geometry(self, splits: List[str]) -> List[Data]:
+        for split in splits:
+            data_list = []
+            for i in tqdm(getattr(self, split), desc=f"geometry {split}"):
+                i.x = geometry_embed(i.pos)
+                data_list.append(i)
             self._assign_data(split, data_list)
 
     def _embed_with_huggingface(self, splits: List[str]) -> List[Data]:

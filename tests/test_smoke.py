@@ -1702,3 +1702,37 @@ def test_nmr_ensemble_reads_first_model_only():
     model = lambda k: [f"MODEL {k}"] + [line.format(i, i, i, k, 0) for i in (1, 2)] + ["ENDMDL"]  # noqa: E731
     struct = ProtStructure("\n".join(["REMARK " + "x" * 600] + model(1) + model(2)))
     assert len(struct) == 2 and struct.get_coords()[0, 1] == 1
+
+
+def test_geometry_embed_is_invariant_and_discriminative():
+    import numpy as np
+    import torch
+
+    from step.data.datamodules import GEOMETRY_FEATURES, geometry_embed
+
+    n, spacing = 100, 3.8
+    line = torch.zeros(n, 3)
+    line[:, 0] = torch.arange(n) * spacing
+    out = geometry_embed(line)
+    assert out.shape == (len(GEOMETRY_FEATURES),)
+    assert out[0] == n
+    # a straight rod: Rg = d * sqrt((N^2 - 1) / 12), and two gyration axes collapse
+    assert out[2] == pytest.approx(spacing * np.sqrt((n**2 - 1) / 12), rel=1e-4)
+    assert out[7] == pytest.approx(0.0, abs=1e-3) and out[8] == pytest.approx(0.0, abs=1e-3)
+    assert out[6] == pytest.approx(spacing * (n - 1), rel=1e-4)
+
+    theta = 0.7
+    rot = torch.tensor(
+        [[np.cos(theta), -np.sin(theta), 0.0], [np.sin(theta), np.cos(theta), 0.0], [0.0, 0.0, 1.0]],
+        dtype=torch.float32,
+    )
+    moved = line @ rot.T + torch.tensor([13.0, -4.0, 9.0])
+    assert torch.allclose(geometry_embed(moved), out, atol=1e-2)
+
+    # must fail to be discriminative if it only measured length: a compact globule of the same N differs
+    rng = np.random.default_rng(0)
+    globule = torch.tensor(rng.normal(scale=8.0, size=(n, 3)), dtype=torch.float32)
+    other = geometry_embed(globule)
+    assert other[0] == out[0]
+    assert other[2] < out[2] / 2
+    assert other[4] > out[4]
