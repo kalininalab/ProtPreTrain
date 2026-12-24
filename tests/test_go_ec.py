@@ -74,3 +74,26 @@ def test_f1max_is_one_for_perfect_scores_and_matches_the_predict_everything_floo
     floor = 2 * precision / (precision + 1)
     assert abs(f1max(y, np.full_like(y, 0.5)) - floor) < 1e-9
     assert f1max(y, 1 - y) >= floor - 1e-9
+
+
+def test_parallel_and_serial_per_label_fits_agree():
+    """Fitting labels across cores must change only the wall clock, not the scores."""
+    import os
+
+    import numpy as np
+
+    from scripts.paper_probe import PerLabelLogistic, f1max
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(200, 12))
+    y = np.stack([(x @ rng.normal(size=12) > 0).astype(int) for _ in range(6)], axis=1)
+    y[:, 0] = 1  # a label with one class in train stays a constant, in both paths
+
+    scores = {}
+    for jobs in ("1", "-1"):
+        os.environ["PROBE_JOBS"] = jobs
+        try:
+            scores[jobs] = f1max(y, PerLabelLogistic().fit(x, y).predict_proba(x))
+        finally:
+            del os.environ["PROBE_JOBS"]
+    assert abs(scores["1"] - scores["-1"]) < 1e-3, scores

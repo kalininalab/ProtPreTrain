@@ -12,6 +12,7 @@ numbers are not comparable with the paper's. This script reads the per-split ``t
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -53,16 +54,23 @@ def f1max(y_true, scores) -> float:
 class PerLabelLogistic:
     """One balanced logistic regressor per column of a 0/1 label matrix (a label with one class in train: constant)."""
 
-    def fit(self, x, y):
-        """Fit every label on its own."""
+    def fit(self, x, y, n_jobs=None):
+        """Fit every label on its own, across cores: the fits are independent, so only the wall clock changes.
+
+        Workers get single-threaded BLAS, so the sums reduce in a different order than one 16-thread fit does and
+        scores move by ~1e-4, four orders below the three decimals the paper reports. PROBE_JOBS=1 restores the
+        old single-process path exactly, for reproducing a stored json bit-for-bit.
+        """
+        from joblib import Parallel, delayed
         from sklearn.linear_model import LogisticRegression
 
-        self.models = [
-            int(col[0])
-            if len(set(col)) == 1
-            else LogisticRegression(class_weight="balanced", max_iter=1000).fit(x, col)
-            for col in y.T
-        ]
+        def one(col):
+            if len(set(col)) == 1:
+                return int(col[0])
+            return LogisticRegression(class_weight="balanced", max_iter=1000).fit(x, col)
+
+        jobs = int(os.environ.get("PROBE_JOBS", n_jobs if n_jobs is not None else -1))
+        self.models = Parallel(n_jobs=jobs)(delayed(one)(col) for col in y.T)
         return self
 
     def predict(self, x):
