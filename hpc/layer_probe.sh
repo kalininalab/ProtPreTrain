@@ -21,6 +21,9 @@ if [ "$CKPT" != "-" ]; then
     python finetune.py --dataset "$DATASET" --model_source checkpoint --model "$CKPT" --embed_cache "$CACHE" \
         --embed_only --batch_size 256 --num_workers 7 $([ "$NL" -gt 0 ] && echo "--layer $NL") "$@"
 fi
+# The probe fans out over label columns with joblib, one worker per core; a BLAS pool per worker then put 512 threads
+# on 16 cores. One thread each, so the only parallelism is joblib's. The embed above still wants torch's threads.
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 if [ "$NL" -gt 0 ]; then
     python scripts/layer_probe.py --cache "$CACHE" --task "$TASK" $TESTS --out "$OUTDIR/paper_z_layers_$DATASET.json"
 else
