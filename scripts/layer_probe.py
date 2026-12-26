@@ -35,13 +35,21 @@ def main():
     splits = [load(args.cache / f"{s}.pt") for s in names]
     extra = [load(args.cache / f"test_{n}.pt") for n in args.tests]
     n_layers = splits[0][0].shape[1]
-    result = {"cache": str(args.cache), "n_layers": n_layers, "layers": {}}
+    # A multilabel probe of a deep encoder runs for hours, long enough to be evicted or killed; write after every layer
+    # and skip the layers already in the file, so an interrupted run keeps its work and a rerun finishes it.
+    result = json.loads(args.out.read_text()) if args.out.exists() else {}
+    if (result.get("cache"), result.get("n_layers")) != (str(args.cache), n_layers):
+        result = {}  # a file left by another cache or another encoder is not ours to continue
+    result.update(cache=str(args.cache), n_layers=n_layers)
+    result.setdefault("layers", {})
     for key in [*range(n_layers), "last"]:
+        if str(key) in result["layers"]:
+            continue
         pick = (lambda s: s[1]) if key == "last" else (lambda s, k=key: s[0][:, k])
         xy = [(pick(s).astype(np.float32), s[2]) for s in (*splits, *extra)]
         result["layers"][str(key)] = probe(*xy[:3], args.task, True, dict(zip(args.tests, xy[3:], strict=True)))
         print(key, {k: round(v, 4) for k, v in result["layers"][str(key)].items() if "/" in k}, flush=True)
-    args.out.write_text(json.dumps(result, indent=1))
+        args.out.write_text(json.dumps(result, indent=1))
 
 
 if __name__ == "__main__":

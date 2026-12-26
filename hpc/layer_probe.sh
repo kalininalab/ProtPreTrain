@@ -21,10 +21,10 @@ if [ "$CKPT" != "-" ]; then
     python finetune.py --dataset "$DATASET" --model_source checkpoint --model "$CKPT" --embed_cache "$CACHE" \
         --embed_only --batch_size 256 --num_workers 7 $([ "$NL" -gt 0 ] && echo "--layer $NL") "$@"
 fi
-# Where joblib fans out over hundreds of label columns, a BLAS pool per worker only oversubscribes (512 threads on 16
-# cores), so give each worker one thread. A single-output task has nothing to fan out over and BLAS is its only
-# parallelism - leave those on torch's threads. The embed above always wants them.
-if [ "$TASK" = multilabel ]; then
+# The joblib backend fans out over hundreds of label columns, where a BLAS pool per worker only oversubscribes (512
+# threads on 16 cores), so give each worker one thread. The default batched backend is the opposite: one big matmul
+# that wants every thread (or the GPU). A single-output task has nothing to fan out over either way.
+if [ "$TASK" = multilabel ] && [ "${PROBE_BACKEND:-}" = sklearn ]; then
     export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 fi
 if [ "$NL" -gt 0 ]; then

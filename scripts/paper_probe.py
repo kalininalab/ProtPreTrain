@@ -4,8 +4,9 @@
 
 The paper fits a closed-form linear regressor (regression) or an L2 logistic regressor with balanced class weights
 (classification) to raw, mean-pooled embeddings, and reports Pearson (regression) or Matthews correlation (MCC) on the
-validation split. Multi-label tasks (DeepLoc 2.0's 10 locations) get one balanced logistic regressor per label and the
-mean of the per-label MCCs (0 for a label without positives), as in the paper. finetune.py instead trains a head with SGD on z-scored embeddings and reports the test split, so its
+validation split. Multi-label tasks (DeepLoc 2.0's 10 locations, EC and the GO ontologies) get one balanced logistic regressor per
+label and the mean of the per-label MCCs (0 for a label without positives), as in the paper; those fits are solved
+jointly on a GPU (BatchedLogistic), PROBE_BACKEND=sklearn for the one-at-a-time reference. finetune.py instead trains a head with SGD on z-scored embeddings and reports the test split, so its
 numbers are not comparable with the paper's. This script reads the per-split ``train.pt``/``val.pt``/``test.pt`` that
 ``finetune.py --embed_cache`` writes (raw embeddings) and writes both splits' metrics, so either can be compared.
 """
@@ -85,6 +86,89 @@ class PerLabelLogistic:
         )
 
 
+class BatchedLogistic:
+    """PerLabelLogistic's model, fitted for every label at once: one (features + 1, labels) weight matrix.
+
+    The per-label fits are independent but share ``x``, so solving them separately turns every L-BFGS step into one
+    matrix-vector product per label. Solved jointly it is a single matrix-matrix product: ~5x faster on a CPU and, by
+    flop count, ~1000x on a GPU. The objective is sklearn's, scaled the way sklearn scales it (the sample-weighted
+    MEAN loss, L2 strength 1 / (C * sum of weights)), so ``tol`` on the largest gradient entry means what it means
+    there. The default is tighter than sklearn's 1e-4: that stops well short of the optimum, and converging properly
+    costs nothing here. Probabilities then differ from a stored sklearn fit by up to ~5e-2, but F1max is a sweep over
+    the ranking and does not move: it agreed to four decimals over every solver setting tested.
+    """
+
+    def __init__(self, max_iter: int = 1000, tol: float = 1e-6, device: str = None, dtype: str = "float32"):
+        self.max_iter, self.tol, self.device, self.dtype = max_iter, tol, device, dtype
+
+    def fit(self, x, y):
+        """Fit every non-constant label; a label with one class in train is kept as that constant, as sklearn's is."""
+        import torch
+
+        y = np.asarray(y, dtype=np.float64)
+        self.constant = np.where(y.min(0) == y.max(0), y[0], np.nan)
+        fitted = np.isnan(self.constant)
+        dev = torch.device(
+            self.device or os.environ.get("PROBE_DEVICE") or ("cuda" if torch.cuda.is_available() else "cpu")
+        )
+        dt = getattr(torch, os.environ.get("PROBE_DTYPE", self.dtype))
+        torch.backends.cuda.matmul.allow_tf32 = False  # TF32 keeps 10 mantissa bits: too coarse for the line search
+        xb = torch.as_tensor(np.asarray(x), dtype=dt, device=dev)
+        xb = torch.cat([xb, torch.ones(len(xb), 1, dtype=dt, device=dev)], 1)
+        yb = torch.as_tensor(y[:, fitted], dtype=dt, device=dev)
+        n, pos = len(yb), yb.sum(0)
+        w_pos, w_neg = n / (2 * pos.clamp(min=1)), n / (2 * (n - pos).clamp(min=1))
+        sw = torch.where(yb > 0, w_pos, w_neg)
+        sw_sum = sw.sum(0)  # per label, as sklearn normalises each of its fits by its own weight sum
+        w = torch.zeros(xb.shape[1], yb.shape[1], dtype=dt, device=dev)
+        opt = torch.optim.LBFGS(
+            [w],
+            max_iter=self.max_iter,
+            max_eval=4 * self.max_iter,
+            tolerance_grad=self.tol,
+            tolerance_change=0.0,
+            history_size=10,
+            line_search_fn="strong_wolfe",
+        )
+
+        def closure():
+            z = xb @ w
+            data = (sw * (torch.nn.functional.softplus(z) - yb * z)).sum(0)
+            loss = ((data + 0.5 * w[:-1].pow(2).sum(0)) / sw_sum).sum()
+            grad = xb.T @ (sw * (torch.sigmoid(z) - yb))
+            grad[:-1] += w[:-1]
+            w.grad = grad / sw_sum
+            return loss
+
+        with torch.no_grad():
+            opt.step(closure)
+            closure()  # refresh w.grad at the solution, so the caller can see whether it converged
+            self.grad_max = float(w.grad.abs().max())
+        self.weights, self.fitted, self.device = w.double().cpu().numpy(), fitted, str(dev)
+        return self
+
+    def _scores(self, x):
+        """(n, fitted labels) logits."""
+        return np.asarray(x, dtype=np.float64) @ self.weights[:-1] + self.weights[-1]
+
+    def predict_proba(self, x):
+        """(n, labels) probabilities of the positive class, which F1max thresholds."""
+        out = np.repeat(np.nan_to_num(self.constant)[None, :], len(x), axis=0)
+        out[:, self.fitted] = 1 / (1 + np.exp(-self._scores(x)))
+        return out
+
+    def predict(self, x):
+        """(n, labels) 0/1 predictions."""
+        out = np.repeat(np.nan_to_num(self.constant)[None, :], len(x), axis=0).astype(int)
+        out[:, self.fitted] = (self._scores(x) > 0).astype(int)
+        return out
+
+
+def multilabel_model():
+    """The multilabel head: joint by default, PROBE_BACKEND=sklearn for the one-label-at-a-time reference."""
+    return PerLabelLogistic() if os.environ.get("PROBE_BACKEND") == "sklearn" else BatchedLogistic()
+
+
 def zscore(train, *others):
     """Standardise every feature with the train split's mean and std (a constant feature keeps std 1)."""
     mean, std = train[0].mean(0), train[0].std(0)
@@ -115,7 +199,7 @@ def probe(train, val, test, task: str, standardize: bool = False, extra_tests: d
         score = lambda y, p: float(matthews_corrcoef(y, p))  # noqa: E731
         name = "mcc"
     elif task == "multilabel":
-        model = PerLabelLogistic().fit(*train)
+        model = multilabel_model().fit(*train)
         score = multilabel_mcc
         name = "mcc"
     else:
@@ -131,6 +215,7 @@ def probe(train, val, test, task: str, standardize: bool = False, extra_tests: d
         "metric": "f1max" if task == "multilabel" else name,
         "standardize": standardize,
         "n_train": len(train[1]),
+        **({"grad_max": model.grad_max, "device": model.device} if hasattr(model, "grad_max") else {}),
         **{f"{split}/{name}": score(y, model.predict(x)) for split, (x, y) in splits},
         **extra_metric,
     }
